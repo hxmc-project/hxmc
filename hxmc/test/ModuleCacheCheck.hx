@@ -35,7 +35,9 @@ using StringTools;
 // abstracts with overloaded call operators (@:op(a())) is restored while the
 // modules calling them are typed again. One whose macro reads state that
 // is no macro's (its class's static initialisation, a std override's
-// statics: noState). The warm runs must restore
+// statics: noState). Init macros keyed by their calls, code and reads
+// (initMacros), and a @:hxmc.memo class's users restored, typed again when
+// what it read or looked up changes (memo). The warm runs must restore
 // every module (none typed again), an edit undone restores the earlier
 // variant. Copies of the std (hxmc's and upstream's) are edited, never the
 // repository's. In bin/hxmc-t/module-cache (removed when every check passes):
@@ -45,6 +47,7 @@ using StringTools;
 // --late those of modules macros define outside the typing of a module,
 // --defined that of a module defined in its definer's typing, edited and back,
 // --state that of a registry a macro class keeps, two programs filling it;
+// --init those of init macros, --memo those of a @:hxmc.memo class;
 // --haxe names `haxe` with hxmc built in (default: bin/npm/native/<host>/haxe).
 class ModuleCacheCheck {
 	static var dir:String;
@@ -763,6 +766,155 @@ class ModuleCacheCheck {
 		gate('no state: B back', target, pdir, args);
 	}
 
+	// init macros (--macro): what they do (a define, global metadata whose
+	// build macro reads their state, a file read, a callback after them
+	// that defines a type from a file) keyed by their calls, their code and
+	// what they read; each changed gives the output of a build without the
+	// cache, and a warm build restores the modules
+	static function initMacros(target:String) {
+		var files = [
+			"src/Init.hx" => [
+				"#if macro",
+				"import haxe.macro.Compiler;",
+				"import haxe.macro.Context;",
+				"import haxe.macro.Expr;",
+				"#end",
+				"",
+				"class Init {",
+				"\t#if macro",
+				"\tstatic var label = \"\";",
+				"",
+				"\tpublic static function setup(v:String) {",
+				"\t\tlabel = v + \"-\" + StringTools.trim(sys.io.File.getContent(\"init.txt\"));",
+				"\t\tif (Context.defined(\"upper\")) label = label.toUpperCase();",
+				"\t\tCompiler.define(\"mode\", v);",
+				"\t\tCompiler.addGlobalMetadata(\"app\", \"@:build(Init.mark())\", true, true, false);",
+				"\t\tContext.onAfterInitMacros(() -> {",
+				"\t\t\tvar text = StringTools.trim(sys.io.File.getContent(\"late.txt\"));",
+				"\t\t\tContext.defineType(macro class Late {",
+				"\t\t\t\tpublic static var text = $v{text};",
+				"\t\t\t});",
+				"\t\t});",
+				"\t}",
+				"",
+				"\tpublic static function mark():Array<Field> {",
+				"\t\tvar fields = Context.getBuildFields();",
+				"\t\tfields.push({name: \"tag\", access: [APublic, AStatic], kind: FVar(macro :String, macro $v{label}), pos: Context.currentPos()});",
+				"\t\treturn fields;",
+				"\t}",
+				"\t#end",
+				"}"
+			].join("\n") + "\n",
+			"src/app/Thing.hx" => "package app;\n\nclass Thing {\n\tpublic static function name():String return \"thing\";\n}\n",
+			"src/Other.hx" => "class Other {\n\tpublic static function x():Int return 5;\n}\n",
+			"src/Show.hx" => "class Show {\n\tpublic static function mode():String {\n\t\t#if (mode == \"b\")\n\t\treturn \"b\";\n\t\t#else\n\t\treturn \"not b\";\n\t\t#end\n\t}\n}\n",
+			"src/Main.hx" => "class Main {\n\tstatic function main() {\n\t\ttrace(app.Thing.tag + \" \" + app.Thing.name());\n\t\ttrace(Show.mode());\n\t\ttrace(Late.text);\n\t\ttrace(Other.x());\n\t}\n}\n",
+			"init.txt" => "one\n",
+			"late.txt" => "early\n"
+		];
+		var pdir = dir + "/" + target + "-init";
+		for (f => c in files)
+			write(pdir + "/" + f, c);
+		function args(v:String, ?more:Array<String>)
+			return ["-cp", "src", "-main", "Main", "--macro", 'Init.setup("$v")'].concat(more ?? []);
+		rmrf(dir + "/cache");
+		var cold = gate('init macros: cold', target, pdir, args("a"));
+		check('$target: init macros: cold: written', cold.encoded > 0);
+		// (Main refers to Late, which the callback defines every build: those two typed)
+		var warm = gate('init macros: warm', target, pdir, args("a"));
+		check('$target: init macros: warm: restored (${warm.typed} typed)', warm.read > 0 && warm.typed >= 0 && warm.typed <= 2);
+		var init = pdir + "/init.txt", late = pdir + "/late.txt", code = pdir + "/src/Init.hx";
+		var code0 = File.getContent(code);
+		File.saveContent(init, "two\n");
+		gate('init macros: a file they read edited', target, pdir, args("a"));
+		gate('init macros: a file they read edited, warm', target, pdir, args("a"));
+		gate('init macros: another argument', target, pdir, args("b"));
+		gate('init macros: another argument, warm', target, pdir, args("b"));
+		gate('init macros: a define they read', target, pdir, args("b", ["-D", "upper"]));
+		File.saveContent(code, code0.replace("v + \"-\"", "v + \"+\""));
+		gate('init macros: their code edited', target, pdir, args("b"));
+		File.saveContent(late, "late\n");
+		gate('init macros: a file their callback reads edited', target, pdir, args("b"));
+		File.saveContent(code, code0);
+		File.saveContent(init, "one\n");
+		File.saveContent(late, "early\n");
+		gate('init macros: back', target, pdir, args("a"));
+		var back = gate('init macros: back, warm', target, pdir, args("a"));
+		check('$target: init macros: back, warm: restored (${back.typed} typed)', back.typed <= 2);
+	}
+
+	// @:hxmc.memo: a macro class whose statics cache what its code computes
+	// (a table read from a file, the fields of a type looked up) is no state
+	// between modules: both its users restored, one edited typed again
+	// without the other (not the build again); what it read (the file, the type), whichever user's
+	// macro first filled it, makes every user typed again when it changes
+	static function memo(target:String) {
+		var files = [
+			"src/Tables.hx" => [
+				"#if macro",
+				"import haxe.macro.Context;",
+				"",
+				"@:hxmc.memo",
+				"class Tables {",
+				"\tstatic var table:Null<Map<String, String>> = null;",
+				"\tstatic final counts = new Map<String, Int>();",
+				"",
+				"\tpublic static function get(k:String):String {",
+				"\t\tif (table == null) {",
+				"\t\t\ttable = new Map();",
+				"\t\t\tfor (l in sys.io.File.getContent(\"table.txt\").split(\"\\n\")) {",
+				"\t\t\t\tvar p = l.split(\"=\");",
+				"\t\t\t\tif (p.length == 2) table.set(p[0], p[1]);",
+				"\t\t\t}",
+				"\t\t}",
+				"\t\treturn table.get(k);",
+				"\t}",
+				"",
+				"\tpublic static function fields(path:String):Int {",
+				"\t\tvar n = counts.get(path);",
+				"\t\tif (n == null) counts.set(path, n = switch Context.getType(path) {",
+				"\t\t\tcase TInst(c, _): c.get().statics.get().length;",
+				"\t\t\tcase _: 0;",
+				"\t\t});",
+				"\t\treturn n;",
+				"\t}",
+				"}",
+				"#end"
+			].join("\n") + "\n",
+			"src/M.hx" => "#if macro\nimport haxe.macro.Expr;\n#end\n\nclass M {\n\tpublic static macro function v(k:String):Expr\n\t\treturn macro $v{Tables.get(k)};\n\n\tpublic static macro function n(p:String):Expr\n\t\treturn macro $v{Tables.fields(p)};\n}\n",
+			"src/A.hx" => "class A {\n\tpublic static function a():String return M.v(\"a\") + M.n(\"Conf\");\n}\n",
+			"src/B.hx" => "class B {\n\tpublic static function b():String return M.v(\"b\") + M.n(\"Conf\");\n}\n",
+			"src/Conf.hx" => "class Conf {\n\tpublic static var x = 1;\n}\n",
+			"src/Main.hx" => "class Main {\n\tstatic function main() {\n\t\ttrace(A.a() + \" \" + B.b());\n\t}\n}\n",
+			"table.txt" => "a=1\nb=2\n"
+		];
+		var pdir = dir + "/" + target + "-memo";
+		for (f => c in files)
+			write(pdir + "/" + f, c);
+		var args = ["-cp", "src", "-main", "Main"];
+		var b = pdir + "/src/B.hx", b0 = File.getContent(b);
+		var table = pdir + "/table.txt", conf = pdir + "/src/Conf.hx", conf0 = File.getContent(conf);
+		rmrf(dir + "/cache");
+		gate('memo: cold', target, pdir, args);
+		gate('memo: warm', target, pdir, args, 0);
+		File.saveContent(b, b0.replace("+ M.n", "+ \"!\" + M.n"));
+		// (B and Main: B's macros read table.txt through the memo, a module
+		// whose macros read a file is its dependents' by its whole content)
+		var e = gate('memo: B edited (B and Main typed again)', target, pdir, args, null, 2);
+		check('$target: memo: B edited: not the build again', e.log.indexOf("the build again") < 0);
+		File.saveContent(b, b0);
+		gate('memo: B back', target, pdir, args);
+		gate('memo: B back, warm', target, pdir, args, 0);
+		File.saveContent(table, "a=1\nb=3\n");
+		gate('memo: the file it read edited (B typed again with A)', target, pdir, args);
+		gate('memo: the file it read edited, warm', target, pdir, args, 0);
+		File.saveContent(conf, conf0.replace("x = 1;", "x = 1;\n\tpublic static var y = 2;"));
+		gate('memo: the type it looked up edited (B typed again with A)', target, pdir, args);
+		File.saveContent(conf, conf0);
+		File.saveContent(table, "a=1\nb=2\n");
+		gate('memo: back', target, pdir, args);
+	}
+
 	static function main() {
 		var withPort = Sys.args().contains("--port");
 		dir = FileSystem.fullPath("bin") + "/hxmc-t/module-cache";
@@ -791,6 +943,9 @@ class ModuleCacheCheck {
 		// (--state: only the case of a registry a macro class keeps)
 		var state = Sys.args().contains("--state");
 		if (state) only = true;
+		// (--init: only the init macros' case; --memo: only the memo's)
+		var init = Sys.args().contains("--init"), memoOnly = Sys.args().contains("--memo");
+		if (init || memoOnly) only = true;
 		for (target in ["hxmc", "js", "interp", "haxe-hxmc"]) {
 			for (p in programs()) {
 				if (only) continue;
@@ -937,6 +1092,10 @@ class ModuleCacheCheck {
 			if (!late && !defined && !Sys.args().contains("--nondet")) macroState(target);
 		for (target in ["hxmc", "js", "interp"])
 			if (!only) noState(target);
+		for (target in ["hxmc", "js", "interp"])
+			if (!only || init) initMacros(target);
+		for (target in ["hxmc", "js", "interp"])
+			if (!only || memoOnly) memo(target);
 		// the cache off by HXMC_MODULE_CACHE=0, on by default, off by the define
 		if (!only) {
 			var pdir = dir + "/hxmc-hello";
