@@ -65,9 +65,20 @@ using core.ds.VectorTools;
 // Through `haxe` (HaxeMain) and the tool alike, for every target. Not used
 // (the build types everything from source): display requests, the
 // compilation server and its clients (already in memory), builds of several
-// parts (--next, --each), init macros (--macro: their effects are not in the
-// key yet), deprecated defines, HXB libraries or output, native libraries,
-// WASI. A callback a macro registers while a module is typed
+// parts (--next, --each), deprecated defines, HXB libraries or output, native
+// libraries, WASI.
+//
+// Init macros (--macro, and the onAfterInitMacros callbacks they register):
+// run every build; one read stands for them in every program module's key
+// (role 4, initKey: their calls and the content of the macros' context's
+// files once they ran), what they read is the build's (Define.readHook, the
+// macro std's hooks), what they define, register or leave in macro classes
+// needs nothing more. The macros' context's modules are installed before
+// they run (keyed without that read).
+//
+// @:hxmc.memo on a macro class: its statics cache what its code computes,
+// not state (isMemo); what it read and looked up while it computed is its
+// users' (memoRead, memoUse). A callback a macro registers while a module is typed
 // (Context.onGenerate, onAfterTyping, onAfterGenerate) makes that module
 // typed every build; outside the typing of a module, the build writes
 // nothing (a module restored later would not do it again).
@@ -274,6 +285,9 @@ class ModuleCache {
 		var s = state;
 		if (s == null) return;
 		var maker = s.typingStack.length == 0 ? null : s.typingStack[s.typingStack.length - 1];
+		// (the init macros' state: what they leave there is the same for the
+		// same init macros, part of every module's key, initKey)
+		if (maker == null && initPhase(s)) return;
 		if (maker == s.lastStateMaker && c == s.lastStateClass) return;
 		s.lastStateMaker = maker;
 		s.lastStateClass = c;
@@ -285,6 +299,24 @@ class ModuleCache {
 			return;
 		}
 		var name = core.Globals.sTypePath(c.clPath);
+		// (a memo's: no state, its users read what it read, memoUse)
+		if (isMemo(s, c)) {
+			if (maker != null) {
+				var k = makerKey(s, maker);
+				if (k != null) {
+					var l = s.memoUsers.get(name);
+					if (l == null) s.memoUsers.set(name, l = new Map());
+					if (!l.exists(k)) {
+						l.set(k, true);
+						var ms = s.memoMakers.get(name);
+						if (ms == null) s.memoMakers.set(name, ms = []);
+						ms.push(maker);
+					}
+				}
+			}
+			mutex.release();
+			return;
+		}
 		if (maker != null) s.liveState.push({maker: maker, path: name});
 		var first = !s.touched.exists(name);
 		s.touched.set(name, true);
@@ -301,6 +333,104 @@ class ModuleCache {
 			s.depHashes = null;
 			mutex.release();
 		}
+	}
+
+	// @:hxmc.memo on a macro class: its static variables hold what its own
+	// code computes, from the files, environment and defines it reads (a
+	// table decoded once, a parsed grammar kept): not state between modules'
+	// macros (onStaticVar), whatever module's macros first filled it. What
+	// it read while it computed (any frame of its class on the macro stack:
+	// memoRead) is a read of every module whose macros use it, at the
+	// capture (memoUse); the class's code is in their key already, as the
+	// code of their macros. The modules it looked up while it computed
+	// (Context.getType: a dependency added under its frame) are their
+	// dependencies too. Records it keeps that a restored module would not
+	// make again are its users' to find another way (their metadata).
+	static function isMemo(s:ModuleCacheState, c:TClass):Bool {
+		var m = s.memoClass.get(c);
+		if (m == null) {
+			m = false;
+			for (x in c.clMeta)
+				if (core.Meta.toString(x.meta) == ":hxmc.memo") m = true;
+			s.memoClass.set(c, m);
+			if (m) s.memoSeen = true;
+		}
+		return m;
+	}
+
+	// the memo classes whose code is on the macro stack now (each frame's
+	// class, through Eval's types by hash); null: none
+	static function memosOnStack(s:ModuleCacheState):Null<Array<String>> {
+		// (macros run on the main thread; the hooks run on the filters' too)
+		if (!s.memoSeen || sys.thread.Thread.current() != mainThread) return null;
+		var env = try macros.eval.EvalContext.getEvalOpt(null).env catch (_:Dynamic) null;
+		if (env == null) return null;
+		var ctx = try macros.eval.EvalContext.getCtx() catch (_:Dynamic) null;
+		if (ctx == null) return null;
+		var out:Null<Array<String>> = null;
+		var depth = 0;
+		while (env != null && depth++ < 512) {
+			switch env.envInfo.kind {
+				case EKMethod(t, _):
+					var path = s.memoByHash.get(t);
+					if (path == null) {
+						path = switch ctx.typeCache.findOpt(t) {
+							case null: "";
+							case TClassDecl(c) if (isMemo(s, c)): core.Globals.sTypePath(c.clPath);
+							case _: "";
+						}
+						s.memoByHash.set(t, path);
+					}
+					if (path != "") {
+						if (out == null) out = [];
+						if (out.indexOf(path) < 0) out.push(path);
+					}
+				case _:
+			}
+			env = env.envParent;
+		}
+		return out;
+	}
+
+	// a read a macro makes (role, name) while a memo class's code runs: its memo's
+	static function memoRead(s:ModuleCacheState, role:Int, name:String) {
+		var l = memosOnStack(s);
+		if (l == null) return;
+		for (path in l) {
+			var r = s.memoReads.get(path);
+			if (r == null) s.memoReads.set(path, r = new Map());
+			r.set(role + "\x00" + name, true);
+		}
+	}
+
+	// the reads of the memos each module's macros used, the module's
+	// (before the capture reads them)
+	static function memoUse(s:ModuleCacheState) {
+		for (c => users in s.memoUsers) {
+			var reads = s.memoReads.get(c);
+			if (reads != null)
+				for (k in users.keys()) {
+					var l = s.moduleReads.get(k);
+					if (l == null) s.moduleReads.set(k, l = new Map());
+					for (r in reads.keys())
+						l.set(r, true);
+				}
+			var deps = s.memoDeps.get(c);
+			if (deps != null)
+				for (maker in s.memoMakers.get(c)) {
+					var m = moduleOf(maker);
+					if (m != null)
+						for (d in deps)
+							if (d != m && !m.mExtra.mDeps.exists(d.mId)) core.TFunctions.addDependency(m, d, MDepFromMacro, true);
+				}
+		}
+	}
+
+	// the module a maker stands for (ModuleCache.makerKey's), once typed
+	static function moduleOf(maker:Dynamic):Null<ModuleDef> {
+		if (Std.isOfType(maker, core.TType.ModuleDef)) return maker;
+		var x:{com:CommonContext, path:GlobalTypePath} = maker;
+		return try x.com.moduleLut.find(x.path) catch (_:Dynamic) null;
 	}
 
 	// MacroContext.definedHook: a macro defined a module (defineType,
@@ -330,6 +460,18 @@ class ModuleCache {
 	static function onDependency(m:ModuleDef, mdep:ModuleDef, origin:ModuleDepOrigin) {
 		var s = state;
 		if (s == null) return;
+		// (a module a memo's code looked up: a dependency of every module whose macros use the memo, memoUse)
+		if (s.memoSeen && !s.captured) {
+			mutex.acquire();
+			var l = memosOnStack(s);
+			if (l != null)
+				for (path in l) {
+					var d = s.memoDeps.get(path);
+					if (d == null) s.memoDeps.set(path, d = []);
+					if (d.indexOf(mdep) < 0) d.push(mdep);
+				}
+			mutex.release();
+		}
 		macroEdge(s, m, mdep, origin);
 		var outside = s.inCallback > 0 && s.typingStack.length == 0;
 		if (!outside && s.callbackDepCount == 0) return;
@@ -439,6 +581,42 @@ class ModuleCache {
 		return r < 0 ? null : r + "|" + key(x.path);
 	}
 
+	// whether the init macros are running (Compiler.doType: from the cache's
+	// hook to the typer's creation), or the callbacks they registered to run
+	// after them (onAfterInitMacros: every build, before the typing, their
+	// code the init macros', WatchedCallbacks)
+	static function initPhase(s:ModuleCacheState):Bool
+		return s.com.stage == CInitMacrosStart || s.initCallbacks > 0;
+
+	// What stands for the init macros in every module's reads (role 4): the
+	// calls as given, in order, and the content of every file parsed while
+	// they ran (the macros' code: what they do with the same calls and
+	// code is the same, given the defines, files and environment they read,
+	// which are reads of the build). What they do is data the typing then
+	// sees (defines, class paths, global metadata, callbacks, the state of
+	// macro classes), none of it otherwise in a module's key. A build
+	// without init macros has its own value; one whose init macros called
+	// something whose result changes from run to run restores nothing.
+	static function initKey(s:ModuleCacheState) {
+		// (the files of the modules in the macros' context now: those the init
+		// macros loaded, from the store or their source alike)
+		var mcom = s.com.getMacros();
+		if (mcom != null)
+			mcom.moduleLut.iter((_, m) -> {
+				var f = core.Path.UniqueKey.lazyPath(m.mExtra.mFile);
+				if (f != null && f != "" && FileSystem.exists(f)) s.initFiles.set(core.Path.getFullPath(f), true);
+			});
+		var files = [for (f in s.initFiles.keys()) f];
+		files.sort(Reflect.compare);
+		var parts = s.initMacros.concat([for (f in files) f + "=" + {
+			var h = s.fileHash(f);
+			h == null ? s.unknown() : h;
+		}]);
+		s.initKey = s.initVolatile ? s.unknown() : s.initMacros.length == 0 ? "-" : Fingerprint.hash(parts.join("\n"));
+		s.global.set("4\x00init", true);
+		if (s.log && s.initMacros.length > 0) Sys.println("hxmc: module cache: init macros " + s.initKey + " (" + s.initMacros.length + " calls, " + files.length + " files)");
+	}
+
 	// whether typing is still going on (a macro's call outside the typing of
 	// a module then is one a restored module would not make again)
 	static function stillTyping(s:ModuleCacheState):Bool
@@ -455,6 +633,10 @@ class ModuleCache {
 		if (s == null) return;
 		var maker = s.typingStack.length == 0 ? null : s.typingStack[s.typingStack.length - 1];
 		if (maker == null) {
+			// (in an init macro's callback: after the modules were installed, by
+			// a key that does not stand for what it does now)
+			if (s.initCallbacks > 0 && s.loaded > 0) fresh(s, "a macro called " + what + " after the init macros");
+			if (initPhase(s)) s.initVolatile = true;
 			if (stillTyping(s) && s.volatileReason == null) s.volatileReason = "a macro called " + what + " outside the typing of a module";
 			return;
 		}
@@ -567,7 +749,17 @@ class ModuleCache {
 	}
 
 	static function macroRead(s:ModuleCacheState, role:Int, name:String, what:String) {
+		mutex.acquire();
+		memoRead(s, role, name);
+		mutex.release();
 		var maker = s.typingStack.length == 0 ? null : s.typingStack[s.typingStack.length - 1];
+		// (an init macro's: a read of the build, kept with every module)
+		if (maker == null && initPhase(s)) {
+			mutex.acquire();
+			s.global.set(role + "\x00" + name, true);
+			mutex.release();
+			return;
+		}
 		if (maker == null) {
 			if (stillTyping(s) && s.volatileReason == null) s.volatileReason = what + " outside the typing of a module";
 			return;
@@ -786,7 +978,6 @@ class ModuleCache {
 		if (hookCalls > 1 || com.partScope.hasNext) return "several compilations";
 		if (com.sctx.isServer || Driver.resident) return "compilation server";
 		if (actx.displayArg != null || com.display.dmsKind != DMNone) return "display request";
-		if (actx.configMacros.length > 0) return "init macros";
 		if (actx.hxbLibs.length > 0 || actx.nativeLibs.length > 0) return "libraries";
 		if (actx.hxbOut != null) return "HXB output";
 		if (Sys.systemName() == "Wasi") return "WASI";
@@ -820,6 +1011,8 @@ class ModuleCache {
 			return;
 		}
 		state = s;
+		// (the same list: what is added to it before the init macros run counts)
+		s.initMacros = actx.configMacros;
 		// (the program: the order its typing runs macros in, which state a
 		// registry's readers see, ModuleCacheState.stateConsistent)
 		s.program = Fingerprint.hash([for (c in actx.classes) core.Globals.sTypePath(c)].join(","));
@@ -892,7 +1085,7 @@ class ModuleCache {
 				mutex.acquire();
 				s.liveState.push({maker: s.typingStack[s.typingStack.length - 1], path: "Context." + what});
 				mutex.release();
-			} else if (s.volatileReason == null) s.volatileReason = what;
+			} else if (s.volatileReason == null && !initPhase(s)) s.volatileReason = what;
 		});
 	}
 
@@ -924,9 +1117,12 @@ class ModuleCache {
 		var s = state;
 		if (s == null) return;
 		if (write) {
-			if (!s.captured && s.volatileReason == null) s.volatileReason = "a macro defines " + name;
+			if (!s.captured && !initPhase(s) && s.volatileReason == null) s.volatileReason = "a macro defines " + name;
 			return;
 		}
+		mutex.acquire();
+		memoRead(s, com == s.com ? 0 : 1, name == null ? "*" : name);
+		mutex.release();
 		var m = try macros.eval.EvalContext.getCtx().curapi.currentModule() catch (_:Dynamic) null;
 		if (m == null) return;
 		var role = s.roleOfSign(m.mExtra.mSign);
@@ -950,10 +1146,34 @@ class ModuleCache {
 		wrapTypeExpr();
 		var s = state;
 		if (s == null) return;
+		// (the macros' context made for the init macros: its modules from the
+		// store before they run, which the init macros' key is not part of)
+		if (ctx.com.isMacroContext && s.macroPending && !s.macroEarly && initPhase(s)) {
+			s.macroEarly = true;
+			var t0 = haxe.Timer.stamp();
+			s.signs[1] = context.CommonCache.getCacheSign(ctx.com);
+			s.defs[1] = ctx.com.defines.values;
+			s.register(1);
+			s.reselect();
+			s.loaded = s.install(1);
+			s.openTime += haxe.Timer.stamp() - t0;
+			return;
+		}
 		if (ctx.com == s.com && s.macroPending) {
 			s.macroPending = false;
+			// (its signature now: what the init macros, or a hook after the
+			// cache opened, defined is in it)
+			s.signs[0] = context.CommonCache.getCacheSign(s.com);
+			s.defs[0] = s.com.defines.values;
 			var macros = ctx.g.macros;
-			if (macros != null) {
+			if (s.macroEarly) {
+				// (its modules installed before were checked against its defines then)
+				var sign = macros == null ? null : context.CommonCache.getCacheSign(macros.typer.com);
+				if (sign != s.signs[1]) {
+					if (s.volatileReason == null) s.volatileReason = "the init macros changed the macros' context's defines";
+					if (stats) Sys.println("hxmc: module cache: the macros' context's signature " + sign + " is not " + s.signs[1] + " (before the init macros)");
+				}
+			} else if (macros != null) {
 				s.signs[1] = context.CommonCache.getCacheSign(macros.typer.com);
 				s.defs[1] = macros.typer.com.defines.values;
 			} else {
@@ -964,11 +1184,13 @@ class ModuleCache {
 				}
 			}
 			var t0 = haxe.Timer.stamp();
+			initKey(s);
 			s.register(0);
-			if (s.signs[1] != null) s.register(1);
+			var early = s.macroEarly;
+			if (!early && s.signs[1] != null) s.register(1);
 			s.reselect();
-			s.loaded = s.install(0);
-			if (s.signs[1] != null) s.loaded += s.install(1);
+			s.loaded += s.install(0);
+			if (!early && s.signs[1] != null) s.loaded += s.install(1);
 			if (stats)
 				Sys.println('hxmc: module cache: ${s.loaded} modules of ${s.index.variants.length} variants read (${Std.int((s.openTime + haxe.Timer.stamp() - t0) * 1000)} ms)');
 			return;
@@ -1260,6 +1482,7 @@ class ModuleCache {
 		if (s == null) return;
 		s.captured = true;
 		var t0 = haxe.Timer.stamp();
+		memoUse(s);
 		keepMacroEdges(s);
 		// (restored modules whose macros keep state beside a module's that is
 		// not restored: typed with what that module's macros made, which this
@@ -1327,6 +1550,9 @@ class ModuleCache {
 			buildReads.push({role: role, name: name, value: s.value(role, name)});
 		}
 		buildReads.sort((a, b) -> Reflect.compare(a.role + a.name, b.role + b.name));
+		// (the macros' context's modules without the init macros' key: they
+		// are restored before the init macros run, initKey)
+		var macroBuildReads = buildReads.filter(r -> r.role != 4);
 		var jobs:Array<{v:Variant, f:Void->{chunks:CachedChunks, monos:Bytes}}> = [];
 		var all:Array<Variant> = [];
 		var byKey:haxe.ds.Vector<Map<String, Variant>> = vector(new Map<String, Variant>(), new Map<String, Variant>());
@@ -1476,7 +1702,7 @@ class ModuleCache {
 									+ (r.role == 2 ? "environment variable " + r.name : r.name) + " (its macros)");
 						}
 					if (outside) s.readingCount++;
-					v.buildReads = buildReads;
+					v.buildReads = role == 1 ? macroBuildReads : buildReads;
 					var ifaceMode = (x.mKind == MCode || x.mKind == MMacro) && StringTools.endsWith(file, ".hx") && !macroDefines && mr == null
 						&& !optimize && !macroBuilt(m);
 					v.iface = null;
