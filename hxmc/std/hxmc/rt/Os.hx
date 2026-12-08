@@ -199,6 +199,7 @@ class Os {
 	// pages as they were, dirty and counted in the task's footprint, which is
 	// what iOS ends an app for and what Activity Monitor shows)
 	@:hxmc.unsafe public static function decommit(p:Ptr, bytes:I64):Bool {
+		if (bytes <= (0 : I64)) return true;
 		#if (!hxmc.os || hxmc.os == "windows")
 		if (windows()) {
 			WinRt.decommit(p, bytes);
