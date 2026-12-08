@@ -82,9 +82,8 @@ abstract class Generator {
 			if (options == null) return;
 			// an output named .ts implies js.mode=modules; define it so `#if js.mode` sees it
 			if (!core.Define.rawDefined(com.defines, "js.mode")) core.Define.rawDefineValue(com.defines, "js.mode", "modules");
-			// before typing, so the std takes its `#if (js_es >= 6)` branches
-			if (generators.Gctx.getEsVersion(com.defines) < 6)
-				context.Common.defineValue(com, core.Define.JsEs, "6");
+			// before typing, so the std takes its `#if (js_es >= 6)` branches; the edition as a year (2022 when unset)
+			context.Common.defineValue(com, core.Define.JsEs, Std.string(options.es));
 			overrideStd(com);
 			// js.Hx is the runtime, written out as `$hx` (Runtime)
 			actx.classes.push({pack: ["js"], name: "Hx"});
@@ -594,6 +593,7 @@ abstract class Generator {
 	// of the source map.
 	function printer(f:OutFile, part = false):Printer {
 		var p = new Printer(tight);
+		p.es = options.es;
 		preparePrinter(p, f, part);
 		if (fieldNames != null && (tight || fieldsDebug)) p.fieldName = fieldName;
 		p.ref = refEx;
@@ -831,6 +831,7 @@ abstract class Generator {
 		// no field renaming: FieldNames keeps all names in the runtime's source
 		var p = new Printer(tight);
 		p.ref = refEx;
+		p.es = options.es;
 		// printed as an object property value, at assignment precedence
 		code = p.expr(switch f.cfExpr.eexpr {
 			case TFunction(fn): ex(EFn(l.func(fn, false, f.cfExpr.epos, f.cfType)));

@@ -48,6 +48,19 @@ class JsGenCheck {
 		return {ok: r.code == 0, out: r.out};
 	}
 
+	// acorn, for es2015.mjs, installed under OUT
+	static final ACORN = "8.14.0";
+
+	static function acorn():String {
+		var dir = '$OUT/acorn-$ACORN';
+		if (!FileSystem.exists('$dir/node_modules/acorn-walk')) {
+			FileSystem.createDirectory(dir);
+			var i = exec(["npm", "install", "--silent", "--no-save", "--prefix", dir, 'acorn@$ACORN', "acorn-walk@8.3.4"], {merge: true});
+			if (i.code != 0) fail('npm could not install acorn@$ACORN: ' + tail(i.out, 400));
+		}
+		return FileSystem.fullPath(dir);
+	}
+
 	static function rmrf(path:String) {
 		if (!FileSystem.exists(path)) return;
 		if (FileSystem.isDirectory(path)) {
@@ -100,7 +113,10 @@ class JsGenCheck {
 				{tag: "modules", args: ["-D", "js.mode=modules"]}, {tag: "modules-debug", args: ["-D", "js.mode=modules", "--debug"]},
 				{tag: "bundled-full", args: ["-D", "js.mode=bundled", "--dce", "full"]}, {tag: "modules-full", args: ["-D", "js.mode=modules", "--dce", "full"]},
 				{tag: "bundled-dts", args: ["-D", "js.mode=bundled", "-D", "js.dts"]},
-				{tag: "modules-ts", args: ["-D", "js.mode=modules", "-D", "hxmc.check.ts"]}
+				{tag: "modules-ts", args: ["-D", "js.mode=modules", "-D", "hxmc.check.ts"]},
+				{tag: "bundled-es6", args: ["-D", "js.mode=bundled", "-D", "js-es=6"]},
+				{tag: "bundled-es6-fields", args: ["-D", "js.mode=bundled", "-D", "js-es=6", "-D", "js.minify", "-D", "js.minify.fields"]},
+				{tag: "modules-es6", args: ["-D", "js.mode=modules", "-D", "js-es=6"]}
 			]) {
 				if (v.tag == "bundled-wrapped" && !wrappable) continue;
 				// (-D js.dts: where the case says what its declarations have)
@@ -174,6 +190,11 @@ class JsGenCheck {
 					var m = exec(["node", dir + "/main.min.js"], {merge: true});
 					check('$name: ${v.tag} main.min.js prints as plain', m.code == 0 && m.out == plain.out, m.out);
 				}
+				// (-D js-es=6: ES2015's syntax, but for `import()`)
+				if (v.tag.contains("-es6")) {
+					var t = exec(["node", "hxmc/test/jsgen/es2015.mjs", acorn() + "/node_modules", dir], {merge: true});
+					check('$name: ${v.tag} is ES2015', t.code == 0, t.out);
+				}
 				if (v.tag.endsWith("-debug")) {
 					check('$name: ${v.tag} maps main.js', FileSystem.exists(dir + "/main.js.map") && File.getContent(dir + "/main.js").indexOf("//# sourceMappingURL=main.js.map") >= 0);
 					var maps = [for (f in files) if (FileSystem.exists(dir + "/" + f + ".map") && File.getContent(dir + "/" + f).indexOf("//# sourceMappingURL=" + f + ".map") >= 0) f];
@@ -195,6 +216,11 @@ class JsGenCheck {
 			check("Basic: an output named .ts is modules", c.code == 0 && FileSystem.exists(dir + "/ts/Basic.ts"), c.out);
 			var c = exec([haxe, "-cp", CASES, "-cp", "hxmc/portable", "-main", "Basic", "--js", dir + "/ts-bundled/main.ts", "-D", "js.mode=bundled"], {merge: true});
 			check("Basic: an output named .ts, bundled, fails", c.code != 0 && c.out.indexOf("js.mode=bundled: an output named .ts") >= 0, c.out);
+			// (-D js-es below 2022: not hot, not TypeScript)
+			var c = exec([haxe, "-cp", CASES, "-cp", "hxmc/portable", "-main", "Basic", "--js", dir + "/hot-es6/main.js", "-D", "js.mode=hot", "-D", "js-es=6"], {merge: true});
+			check("Basic: hot with js-es=6 fails", c.code != 0 && c.out.indexOf("js-es: hot mode needs 2022") >= 0, c.out);
+			var c = exec([haxe, "-cp", CASES, "-cp", "hxmc/portable", "-main", "Basic", "--js", dir + "/ts-es6/main.ts", "-D", "js-es=6"], {merge: true});
+			check("Basic: an output named .ts with js-es=6 fails", c.code != 0 && c.out.indexOf("js-es: TypeScript output is ES2022") >= 0, c.out);
 		}
 		// (-D js.mode=hot: each case of hot/, through its versions in one process, prints what it expects: hot/run.mjs)
 		for (name in FileSystem.readDirectory(HOT)) {
