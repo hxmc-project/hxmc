@@ -24,7 +24,7 @@ class PosixSys {
 
 	// macOS x86-64: the 64-bit-inode variants of stat and readdir (as its headers name them)
 	static inline function inode64():Bool
-		return Platform.target() == 2;
+		return Platform.target() == PlatformTarget.MACOS_X86_64;
 
 	@:hxmc.unsafe(gc) static inline function threads():Int
 		return Mem.getI32(Mem.sym("rt_nthreads"), 0);
@@ -96,7 +96,7 @@ class PosixSys {
 
 	// the address of the C library's environ
 	@:hxmc.unsafe static function environAddr():Ptr
-		return mac() ? Posix._NSGetEnviron() : Platform.target() >= 9 ? Start.environ : Mem.sym("environ");
+		return mac() ? Posix._NSGetEnviron() : Platform.isAndroid() ? Start.environ : Mem.sym("environ");
 
 	@:hxmc.unsafe(gc) public static function environ():Array<String> {
 		var env = Mem.getPtr(environAddr(), 0);
@@ -182,7 +182,7 @@ class PosixSys {
 		Os.exiting(code);
 		// (Android: the process ends without the other libraries' destructors,
 		// which the system's threads, EGL's among them, may still need)
-		if (Platform.target() >= 9) Os.exit(code) else Posix.exit(code);
+		if (Platform.isAndroid()) Os.exit(code) else Posix.exit(code);
 	}
 
 	@:hxmc.kernel public static function time():Float {

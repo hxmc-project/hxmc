@@ -47,8 +47,7 @@ class MirRun {
 		actx.interp = false;
 		context.Common.externalDefine(com, "hxmc.interp");
 		// (a compiler linked against glibc: the program's layouts are that mode's)
-		var t = Platform.target();
-		if (t == 7 || t == 8) context.Common.externalDefineValue(com, "hxmc.libc", "glibc");
+		if (Platform.isGlibc()) context.Common.externalDefineValue(com, "hxmc.libc", "glibc");
 		// hxmc's std last, as for --custom-target hxmc (HaxeMain), without its
 		// hxmc-portable (another target's, which the command line had)
 		var portable = haxe.io.Path.addTrailingSlash(hxmcStd + "/hxmc-portable");
@@ -65,8 +64,7 @@ class MirRun {
 		var o = Options.read(com);
 		var abi = Abi.get(o.target);
 		// (the program runs in the compiler: its target is the compiler's own)
-		var t = Platform.target();
-		if (o.target != Options.host() || (o.libc != null) != (t == 7 || t == 8)) throw "-D hxmc.run=mir: the program's target is the compiler's own (" + Options.host() + ")";
+		if (o.target != Options.host() || (o.libc != null) != Platform.isGlibc()) throw "-D hxmc.run=mir: the program's target is the compiler's own (" + Options.host() + ")";
 		abi.framePointers = abi.arm || o.framePointers; // (as Driver)
 		hxmc.ir.Lower.targetOs = abi.osCode();
 		// (the compiler's compressed references: the code shares its heap, its

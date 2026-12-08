@@ -33,13 +33,12 @@ extern class Mem {
 	// the target: os() 0 Linux, 1 macOS, 2 Windows, 3 WASI (WebAssembly); arm() true on arm64
 	@:deprecated("Use hxmc.Platform.os()") static function os():Int;
 	@:deprecated("Use hxmc.Platform.arm()") static function arm():Bool;
-	// the target as one number (a comparison folds, and && or || of one
-	// first: `target() >= 9 && x` is false elsewhere, x not even reached;
-	// write platform tests as comparisons of os(), arm() or target()):
+	// the target as one number, hxmc.PlatformTarget's (a comparison folds):
 	// 0 linux-x86_64, 1 linux-arm64, 2 macos-x86_64, 3 macos-arm64,
 	// 4 windows-x86_64, 5 windows-arm64, 6 wasm32-wasi, 7 linux-x86_64 and
 	// 8 linux-arm64 with glibc (-D hxmc.libc=glibc), 9 android-x86_64, 10
-	// android-arm64 (Bionic, os() Linux's: `Mem.target() >= 9` is Android)
+	// android-arm64. Platform.target() is the same, opaque: no order, so no
+	// range of numbers that a new target falls into (Platform.isAndroid())
 	@:deprecated("Use hxmc.Platform.target()") static function target():Int;
 	// 1 in a program that loads code for the Mir interpreter (a compiler with
 	// Mir macros and --run: it has hxmc.interp.MirMacros, for a native target;

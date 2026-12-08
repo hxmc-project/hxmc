@@ -41,7 +41,7 @@ class Linux {
 
 	// the calling thread's errno (kept across the safe region's end)
 	public static inline function errno():Int
-		return Mem.getI32(Platform.target() >= 9 ? Posix.__errno() : Posix.__errno_location(), 0);
+		return Mem.getI32(Platform.isAndroid() ? Posix.__errno() : Posix.__errno_location(), 0);
 }
 
 @:hxmc.c private extern class LinuxC {

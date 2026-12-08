@@ -1352,7 +1352,7 @@ class Gc {
 	// arm64 (not Android on arm64, nor iOS: not run there). Windows has no
 	// processor count (Os.cpus), wasm32 its own collector
 	static inline function parSystem():Bool
-		return Platform.os() == Platform.LINUX && Platform.target() != 10 || Platform.os() == Platform.MACOS && Platform.apple() == 0;
+		return Platform.os() == Platform.LINUX && Platform.target() != PlatformTarget.ANDROID_ARM64 || Platform.os() == Platform.MACOS && Platform.apple() == 0;
 
 	// whether this minor collection copies in parallel (the helpers started
 	// with the first one that does)

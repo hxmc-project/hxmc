@@ -169,7 +169,7 @@ class Abi {
 		return interp != null || android || output == SharedLibrary;
 
 	// Android: Linux's kernel and ELF with Bionic as the C library, a shared
-	// library NativeActivity loads (Platform.os() is Linux's; Platform.target() 9 and 10)
+	// library NativeActivity loads (Platform.os() is Linux's; Platform.isAndroid())
 	function setAndroid() {
 		android = true;
 		libc = "bionic";
@@ -183,7 +183,7 @@ class Abi {
 
 	// iOS (ios-arm64, ios-sim-arm64): Darwin's kernel and libSystem, the
 	// layouts and runtime objects of macos-arm64 (Platform.os() 1, Platform.target()
-	// 3), Mach-O with the iOS or the simulator's platform in its build
+	// MACOS_ARM64), Mach-O with the iOS or the simulator's platform in its build
 	// version (LinkMachO; a packager writes the app bundle around it,
 	// docs/using.md); Platform.apple() 1 or 2
 	function setIos(simulator:Bool) {

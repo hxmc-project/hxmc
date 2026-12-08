@@ -109,9 +109,9 @@ class Threads {
 		thrStats = Os.has("RT_STATS");
 		if (thrStats) {
 			#if hxmc.shared
-			if (Platform.target() >= 9) C.__cxa_atexit(Callback.addr(thrReport), Ptr.nil(), Mem.sym("__dso_handle"));
+			if (Platform.isAndroid()) C.__cxa_atexit(Callback.addr(thrReport), Ptr.nil(), Mem.sym("__dso_handle"));
 			#else
-			if (Platform.target() >= 9) C.__cxa_atexit(Callback.addr(thrReport), Ptr.nil(), Mem.sym("__dso_handle")) else C.atexit(Callback.addr(thrReport));
+			if (Platform.isAndroid()) C.__cxa_atexit(Callback.addr(thrReport), Ptr.nil(), Mem.sym("__dso_handle")) else C.atexit(Callback.addr(thrReport));
 			#end
 		}
 	}

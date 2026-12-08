@@ -3,7 +3,7 @@ package hxmc;
 // The target a program is compiled for, as constants the compiler folds:
 // `if (Platform.os() == Platform.WINDOWS)` keeps one branch, so code for
 // another system is neither compiled nor linked (a comparison folds, and &&
-// or || of one first: `Platform.target() >= 9 && x` is false elsewhere, x not
+// or || of one first: `Platform.isAndroid() && x` is false elsewhere, x not
 // even reached). The typer still types both branches, and loads what they
 // name: code that must not be typed for another system goes behind #if on
 // hxmc.os, defined when the build names its target (docs/hxmc.md,
@@ -18,17 +18,27 @@ class Platform {
 	public static inline var WINDOWS = 2;
 	public static inline var WASI = 3;
 
-	// LINUX, MACOS, WINDOWS or WASI (WebAssembly); Android is LINUX (target() >= 9)
+	// LINUX, MACOS, WINDOWS or WASI (WebAssembly); Android is LINUX (isAndroid())
 	public extern static function os():Int;
 
 	// arm64
 	public extern static function arm():Bool;
 
-	// the target as one number: 0 linux-x86_64, 1 linux-arm64, 2
-	// macos-x86_64, 3 macos-arm64, 4 windows-x86_64, 5 windows-arm64, 6
-	// wasm32-wasi, 7 linux-x86_64 and 8 linux-arm64 with glibc
-	// (-D hxmc.libc=glibc), 9 android-x86_64, 10 android-arm64
-	public extern static function target():Int;
+	// the target: one of PlatformTarget's, compared with == (not ordered:
+	// a group of targets is a predicate below, which names what it means)
+	public extern static function target():PlatformTarget;
+
+	// android-x86_64 and android-arm64 (Bionic; os() is LINUX)
+	public static inline function isAndroid():Bool
+		return target() == PlatformTarget.ANDROID_X86_64 || target() == PlatformTarget.ANDROID_ARM64;
+
+	// Linux with the system's glibc, linked dynamically (-D hxmc.libc=glibc)
+	public static inline function isGlibc():Bool
+		return target() == PlatformTarget.LINUX_X86_64_GLIBC || target() == PlatformTarget.LINUX_ARM64_GLIBC;
+
+	// Linux's default: a static executable with musl's members
+	public static inline function isMusl():Bool
+		return target() == PlatformTarget.LINUX_X86_64 || target() == PlatformTarget.LINUX_ARM64;
 
 	// the Apple platform where os() is MACOS: 0 macOS, 1 iOS, 2 the iOS
 	// simulator, 3 Mac Catalyst (target() is macOS's)
@@ -49,4 +59,23 @@ class Platform {
 
 	// (supports: the versions of macOS, iOS and Mac Catalyst it needs)
 	private extern static function atLeast(macos:Int, ios:Int, maccatalyst:Int):Bool;
+}
+
+// Platform.target()'s values (the compiler's: MirBuild.targetCode). Opaque:
+// no conversion to Int and no order, so a test names the targets it means
+// (== of one, or a predicate of Platform) and a new target matches none of
+// the old tests by accident. (Not hxmc.Target: the compiler has a class of
+// that name.)
+enum abstract PlatformTarget(Int) {
+	var LINUX_X86_64 = 0;
+	var LINUX_ARM64 = 1;
+	var MACOS_X86_64 = 2;
+	var MACOS_ARM64 = 3;
+	var WINDOWS_X86_64 = 4;
+	var WINDOWS_ARM64 = 5;
+	var WASM32_WASI = 6;
+	var LINUX_X86_64_GLIBC = 7;
+	var LINUX_ARM64_GLIBC = 8;
+	var ANDROID_X86_64 = 9;
+	var ANDROID_ARM64 = 10;
 }

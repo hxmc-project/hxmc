@@ -346,7 +346,7 @@ class PosixNet {
 	}
 
 	@:hxmc.unsafe static function doSelect(n:Int, r:Ptr, w:Ptr, o:Ptr, tv:Ptr):Int
-		return Platform.target() == 2 ? Posix.select1050(n, r, w, o, tv) : Posix.select(n, r, w, o, tv);
+		return Platform.target() == PlatformTarget.MACOS_X86_64 ? Posix.select1050(n, r, w, o, tv) : Posix.select(n, r, w, o, tv);
 
 	// (an int option: its four bytes, little-endian)
 	@:hxmc.kernel static function setBool(fd:Int, level:Int, opt:Int, b:Bool):Int {

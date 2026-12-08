@@ -59,17 +59,17 @@ class Faults {
 	static var SA_BYTES(get, never):Int;
 
 	@:hxmc.unsafe static inline function get_SA_BYTES():Int
-		return Platform.os() == 1 ? 16 : Platform.target() >= 9 ? 32 : 152;
+		return Platform.os() == 1 ? 16 : Platform.isAndroid() ? 32 : 152;
 
 	static var SA_HANDLER(get, never):Int;
 
 	@:hxmc.unsafe static inline function get_SA_HANDLER():Int
-		return Platform.target() >= 9 ? 8 : 0;
+		return Platform.isAndroid() ? 8 : 0;
 
 	static var SA_FLAGS(get, never):Int;
 
 	@:hxmc.unsafe static inline function get_SA_FLAGS():Int
-		return Platform.os() == 1 ? 12 : Platform.target() >= 9 ? 0 : 136;
+		return Platform.os() == 1 ? 12 : Platform.isAndroid() ? 0 : 136;
 
 	static var SA_SIGINFO(get, never):Int;
 
@@ -100,7 +100,7 @@ class Faults {
 			veh = K.AddVectoredExceptionHandler(1, Callback.addr(onException));
 			installed = !veh.isNull();
 		} else {
-			if (Platform.target() == 7 || Platform.target() == 8) raiseFn = S.dlsym(Ptr.nil(), Mem.cstr("raise")); // (RTLD_DEFAULT)
+			if (Platform.isGlibc()) raiseFn = S.dlsym(Ptr.nil(), Mem.cstr("raise")); // (RTLD_DEFAULT)
 			var n = SA_BYTES;
 			prev = LibC.malloc(2 * n);
 			LibC.memset(prev, 0, 2 * n);
@@ -243,7 +243,7 @@ class Faults {
 			S.sigaction(sig, p, Ptr.nil());
 			installed = false;
 			if (code <= 0) {
-				if (Platform.target() == 7 || Platform.target() == 8) {
+				if (Platform.isGlibc()) {
 					if (!raiseFn.isNull()) Ind.call1(raiseFn, sig);
 				} else S.raise(sig);
 			}

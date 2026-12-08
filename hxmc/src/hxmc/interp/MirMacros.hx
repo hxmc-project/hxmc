@@ -256,8 +256,7 @@ class MirMacros implements macros.MacroEngine.IMacroEngine {
 		// (the compiler's own target: the macro code runs in it, with its layouts and convention)
 		if (!core.Define.rawDefined(com2.defines, "hxmc.target")) {
 			core.Define.rawDefineValue(com2.defines, "hxmc.target", Options.host());
-			var t = Platform.target();
-			if ((t == 7 || t == 8) && !core.Define.rawDefined(com2.defines, "hxmc.libc")) core.Define.rawDefineValue(com2.defines, "hxmc.libc", "glibc");
+			if (Platform.isGlibc() && !core.Define.rawDefined(com2.defines, "hxmc.libc")) core.Define.rawDefineValue(com2.defines, "hxmc.libc", "glibc");
 		}
 	}
 

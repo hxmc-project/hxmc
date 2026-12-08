@@ -68,7 +68,7 @@ class Os {
 
 	// (the thread's errno as a span of one: C's location, which the declarations vouch for)
 	@:hxmc.kernel static function errnoCell():Span<Int>
-		return windows() ? C.errnoWin() : mac() ? C.errnoMac() : Platform.target() >= 9 ? C.errnoBionic() : C.errnoLinux();
+		return windows() ? C.errnoWin() : mac() ? C.errnoMac() : Platform.isAndroid() ? C.errnoBionic() : C.errnoLinux();
 
 	@:hxmc.kernel public static function errno():Int
 		return errnoCell()[0];
@@ -112,7 +112,7 @@ class Os {
 
 	// the physical memory in bytes, 0 when unknown (Linux but Android: _SC_PHYS_PAGES)
 	@:hxmc.unsafe public static function physicalBytes():I64 {
-		if (Platform.os() != 0 || Platform.target() >= 9) return 0;
+		if (Platform.os() != 0 || Platform.isAndroid()) return 0;
 		var pages = C.sysconf(85); // _SC_PHYS_PAGES
 		return pages > 0 ? pages * (pageSize() : I64) : 0;
 	}
@@ -417,7 +417,7 @@ class Os {
 	// (Android: _exit, as PosixSys.exit; a moment first for what was
 	// written to stderr to reach logcat, through hxmc.os's pipe)
 	@:hxmc.unsafe @:hxmc.kernel public static function exit(code:Int) {
-		if (Platform.target() >= 9) {
+		if (Platform.isAndroid()) {
 			C.fflush(Ptr.nil());
 			var ts = Mem.stack(16);
 			Mem.setI64(ts, 0, 0);

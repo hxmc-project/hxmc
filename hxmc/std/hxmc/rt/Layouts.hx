@@ -7,45 +7,45 @@ import hxmc.unsafe.Mem;
 // libraries (hxmc/deps/deps.sh): do not edit. The constants and struct layouts
 // the runtime's collector, threads and Windows layer need (hxmc.rt.Os,
 // WinRt),
-// per target (Platform.target(): 0 linux-x86_64, 1 linux-arm64, 2 macos-x86_64, 3 macos-arm64, 4 windows-x86_64, 5 windows-arm64, 7 linux-x86_64-glibc, 8 linux-arm64-glibc, 9 android-x86_64, 10 android-arm64),
+// per target (Platform.target(): linux-x86_64, linux-arm64, macos-x86_64, macos-arm64, windows-x86_64, windows-arm64, linux-x86_64-glibc, linux-arm64-glibc, android-x86_64, android-arm64),
 // folded when the program is lowered for one.
 @:hxmc.native
 class Layouts {
 	public static var PTHREAD_MUTEX_SIZE(get, never):Int;
 
 	static inline function get_PTHREAD_MUTEX_SIZE():Int
-		return Platform.target() == 0 ? 40 : Platform.target() == 1 ? 40 : Platform.target() == 2 ? 64 : Platform.target() == 3 ? 64 : Platform.target() == 4 ? 0 : Platform.target() == 7 ? 40 : Platform.target() == 8 ? 48 : Platform.target() == 9 ? 40 : Platform.target() == 10 ? 40 : 0;
+		return Platform.target() == PlatformTarget.LINUX_X86_64 ? 40 : Platform.target() == PlatformTarget.LINUX_ARM64 ? 40 : Platform.target() == PlatformTarget.MACOS_X86_64 ? 64 : Platform.target() == PlatformTarget.MACOS_ARM64 ? 64 : Platform.target() == PlatformTarget.WINDOWS_X86_64 ? 0 : Platform.target() == PlatformTarget.LINUX_X86_64_GLIBC ? 40 : Platform.target() == PlatformTarget.LINUX_ARM64_GLIBC ? 48 : Platform.target() == PlatformTarget.ANDROID_X86_64 ? 40 : Platform.target() == PlatformTarget.ANDROID_ARM64 ? 40 : 0;
 
 	public static var PTHREAD_COND_SIZE(get, never):Int;
 
 	static inline function get_PTHREAD_COND_SIZE():Int
-		return Platform.target() == 0 ? 48 : Platform.target() == 1 ? 48 : Platform.target() == 2 ? 48 : Platform.target() == 3 ? 48 : Platform.target() == 4 ? 0 : Platform.target() == 7 ? 48 : Platform.target() == 8 ? 48 : Platform.target() == 9 ? 48 : Platform.target() == 10 ? 48 : 0;
+		return Platform.target() == PlatformTarget.LINUX_X86_64 ? 48 : Platform.target() == PlatformTarget.LINUX_ARM64 ? 48 : Platform.target() == PlatformTarget.MACOS_X86_64 ? 48 : Platform.target() == PlatformTarget.MACOS_ARM64 ? 48 : Platform.target() == PlatformTarget.WINDOWS_X86_64 ? 0 : Platform.target() == PlatformTarget.LINUX_X86_64_GLIBC ? 48 : Platform.target() == PlatformTarget.LINUX_ARM64_GLIBC ? 48 : Platform.target() == PlatformTarget.ANDROID_X86_64 ? 48 : Platform.target() == PlatformTarget.ANDROID_ARM64 ? 48 : 0;
 
 	public static var PTHREAD_CONDATTR_SIZE(get, never):Int;
 
 	static inline function get_PTHREAD_CONDATTR_SIZE():Int
-		return Platform.target() == 0 ? 4 : Platform.target() == 1 ? 4 : Platform.target() == 2 ? 16 : Platform.target() == 3 ? 16 : Platform.target() == 4 ? 0 : Platform.target() == 7 ? 4 : Platform.target() == 8 ? 8 : Platform.target() == 9 ? 8 : Platform.target() == 10 ? 8 : 0;
+		return Platform.target() == PlatformTarget.LINUX_X86_64 ? 4 : Platform.target() == PlatformTarget.LINUX_ARM64 ? 4 : Platform.target() == PlatformTarget.MACOS_X86_64 ? 16 : Platform.target() == PlatformTarget.MACOS_ARM64 ? 16 : Platform.target() == PlatformTarget.WINDOWS_X86_64 ? 0 : Platform.target() == PlatformTarget.LINUX_X86_64_GLIBC ? 4 : Platform.target() == PlatformTarget.LINUX_ARM64_GLIBC ? 8 : Platform.target() == PlatformTarget.ANDROID_X86_64 ? 8 : Platform.target() == PlatformTarget.ANDROID_ARM64 ? 8 : 0;
 
 	public static var PTHREAD_ATTR_SIZE(get, never):Int;
 
 	static inline function get_PTHREAD_ATTR_SIZE():Int
-		return Platform.target() == 0 ? 56 : Platform.target() == 1 ? 56 : Platform.target() == 2 ? 64 : Platform.target() == 3 ? 64 : Platform.target() == 4 ? 0 : Platform.target() == 7 ? 56 : Platform.target() == 8 ? 64 : Platform.target() == 9 ? 56 : Platform.target() == 10 ? 56 : 0;
+		return Platform.target() == PlatformTarget.LINUX_X86_64 ? 56 : Platform.target() == PlatformTarget.LINUX_ARM64 ? 56 : Platform.target() == PlatformTarget.MACOS_X86_64 ? 64 : Platform.target() == PlatformTarget.MACOS_ARM64 ? 64 : Platform.target() == PlatformTarget.WINDOWS_X86_64 ? 0 : Platform.target() == PlatformTarget.LINUX_X86_64_GLIBC ? 56 : Platform.target() == PlatformTarget.LINUX_ARM64_GLIBC ? 64 : Platform.target() == PlatformTarget.ANDROID_X86_64 ? 56 : Platform.target() == PlatformTarget.ANDROID_ARM64 ? 56 : 0;
 
 	public static var PTHREAD_CREATE_DETACHED(get, never):Int;
 
 	static inline function get_PTHREAD_CREATE_DETACHED():Int
-		return Platform.target() == 0 ? 1 : Platform.target() == 1 ? 1 : Platform.target() == 2 ? 2 : Platform.target() == 3 ? 2 : Platform.target() == 4 ? 0 : Platform.target() == 7 ? 1 : Platform.target() == 8 ? 1 : Platform.target() == 9 ? 1 : Platform.target() == 10 ? 1 : 0;
+		return Platform.target() == PlatformTarget.LINUX_X86_64 ? 1 : Platform.target() == PlatformTarget.LINUX_ARM64 ? 1 : Platform.target() == PlatformTarget.MACOS_X86_64 ? 2 : Platform.target() == PlatformTarget.MACOS_ARM64 ? 2 : Platform.target() == PlatformTarget.WINDOWS_X86_64 ? 0 : Platform.target() == PlatformTarget.LINUX_X86_64_GLIBC ? 1 : Platform.target() == PlatformTarget.LINUX_ARM64_GLIBC ? 1 : Platform.target() == PlatformTarget.ANDROID_X86_64 ? 1 : Platform.target() == PlatformTarget.ANDROID_ARM64 ? 1 : 0;
 
 	public static var CLOCK_MONOTONIC(get, never):Int;
 
 	static inline function get_CLOCK_MONOTONIC():Int
-		return Platform.target() == 0 ? 1 : Platform.target() == 1 ? 1 : Platform.target() == 2 ? 6 : Platform.target() == 3 ? 6 : Platform.target() == 4 ? 1 : Platform.target() == 7 ? 1 : Platform.target() == 8 ? 1 : Platform.target() == 9 ? 1 : Platform.target() == 10 ? 1 : 1;
+		return Platform.target() == PlatformTarget.LINUX_X86_64 ? 1 : Platform.target() == PlatformTarget.LINUX_ARM64 ? 1 : Platform.target() == PlatformTarget.MACOS_X86_64 ? 6 : Platform.target() == PlatformTarget.MACOS_ARM64 ? 6 : Platform.target() == PlatformTarget.WINDOWS_X86_64 ? 1 : Platform.target() == PlatformTarget.LINUX_X86_64_GLIBC ? 1 : Platform.target() == PlatformTarget.LINUX_ARM64_GLIBC ? 1 : Platform.target() == PlatformTarget.ANDROID_X86_64 ? 1 : Platform.target() == PlatformTarget.ANDROID_ARM64 ? 1 : 1;
 
 	public static inline var CLOCK_REALTIME = 0;
 	public static var ETIMEDOUT(get, never):Int;
 
 	static inline function get_ETIMEDOUT():Int
-		return Platform.target() == 0 ? 110 : Platform.target() == 1 ? 110 : Platform.target() == 2 ? 60 : Platform.target() == 3 ? 60 : Platform.target() == 4 ? 138 : Platform.target() == 7 ? 110 : Platform.target() == 8 ? 110 : Platform.target() == 9 ? 110 : Platform.target() == 10 ? 110 : 138;
+		return Platform.target() == PlatformTarget.LINUX_X86_64 ? 110 : Platform.target() == PlatformTarget.LINUX_ARM64 ? 110 : Platform.target() == PlatformTarget.MACOS_X86_64 ? 60 : Platform.target() == PlatformTarget.MACOS_ARM64 ? 60 : Platform.target() == PlatformTarget.WINDOWS_X86_64 ? 138 : Platform.target() == PlatformTarget.LINUX_X86_64_GLIBC ? 110 : Platform.target() == PlatformTarget.LINUX_ARM64_GLIBC ? 110 : Platform.target() == PlatformTarget.ANDROID_X86_64 ? 110 : Platform.target() == PlatformTarget.ANDROID_ARM64 ? 110 : 138;
 
 	public static inline var EBUSY = 16;
 	public static inline var EINTR = 4;
@@ -53,68 +53,68 @@ class Layouts {
 	public static var MAP_PRIVATE(get, never):Int;
 
 	static inline function get_MAP_PRIVATE():Int
-		return Platform.target() == 0 ? 2 : Platform.target() == 1 ? 2 : Platform.target() == 2 ? 2 : Platform.target() == 3 ? 2 : Platform.target() == 4 ? 0 : Platform.target() == 7 ? 2 : Platform.target() == 8 ? 2 : Platform.target() == 9 ? 2 : Platform.target() == 10 ? 2 : 0;
+		return Platform.target() == PlatformTarget.LINUX_X86_64 ? 2 : Platform.target() == PlatformTarget.LINUX_ARM64 ? 2 : Platform.target() == PlatformTarget.MACOS_X86_64 ? 2 : Platform.target() == PlatformTarget.MACOS_ARM64 ? 2 : Platform.target() == PlatformTarget.WINDOWS_X86_64 ? 0 : Platform.target() == PlatformTarget.LINUX_X86_64_GLIBC ? 2 : Platform.target() == PlatformTarget.LINUX_ARM64_GLIBC ? 2 : Platform.target() == PlatformTarget.ANDROID_X86_64 ? 2 : Platform.target() == PlatformTarget.ANDROID_ARM64 ? 2 : 0;
 
 	public static var MAP_ANONYMOUS(get, never):Int;
 
 	static inline function get_MAP_ANONYMOUS():Int
-		return Platform.target() == 0 ? 32 : Platform.target() == 1 ? 32 : Platform.target() == 2 ? 4096 : Platform.target() == 3 ? 4096 : Platform.target() == 4 ? 0 : Platform.target() == 7 ? 32 : Platform.target() == 8 ? 32 : Platform.target() == 9 ? 32 : Platform.target() == 10 ? 32 : 0;
+		return Platform.target() == PlatformTarget.LINUX_X86_64 ? 32 : Platform.target() == PlatformTarget.LINUX_ARM64 ? 32 : Platform.target() == PlatformTarget.MACOS_X86_64 ? 4096 : Platform.target() == PlatformTarget.MACOS_ARM64 ? 4096 : Platform.target() == PlatformTarget.WINDOWS_X86_64 ? 0 : Platform.target() == PlatformTarget.LINUX_X86_64_GLIBC ? 32 : Platform.target() == PlatformTarget.LINUX_ARM64_GLIBC ? 32 : Platform.target() == PlatformTarget.ANDROID_X86_64 ? 32 : Platform.target() == PlatformTarget.ANDROID_ARM64 ? 32 : 0;
 
 	public static var MAP_NORESERVE(get, never):Int;
 
 	static inline function get_MAP_NORESERVE():Int
-		return Platform.target() == 0 ? 16384 : Platform.target() == 1 ? 16384 : Platform.target() == 2 ? 64 : Platform.target() == 3 ? 64 : Platform.target() == 4 ? 0 : Platform.target() == 7 ? 16384 : Platform.target() == 8 ? 16384 : Platform.target() == 9 ? 16384 : Platform.target() == 10 ? 16384 : 0;
+		return Platform.target() == PlatformTarget.LINUX_X86_64 ? 16384 : Platform.target() == PlatformTarget.LINUX_ARM64 ? 16384 : Platform.target() == PlatformTarget.MACOS_X86_64 ? 64 : Platform.target() == PlatformTarget.MACOS_ARM64 ? 64 : Platform.target() == PlatformTarget.WINDOWS_X86_64 ? 0 : Platform.target() == PlatformTarget.LINUX_X86_64_GLIBC ? 16384 : Platform.target() == PlatformTarget.LINUX_ARM64_GLIBC ? 16384 : Platform.target() == PlatformTarget.ANDROID_X86_64 ? 16384 : Platform.target() == PlatformTarget.ANDROID_ARM64 ? 16384 : 0;
 
 	public static inline var PROT_NONE = 0;
 	public static var PROT_READ(get, never):Int;
 
 	static inline function get_PROT_READ():Int
-		return Platform.target() == 0 ? 1 : Platform.target() == 1 ? 1 : Platform.target() == 2 ? 1 : Platform.target() == 3 ? 1 : Platform.target() == 4 ? 0 : Platform.target() == 7 ? 1 : Platform.target() == 8 ? 1 : Platform.target() == 9 ? 1 : Platform.target() == 10 ? 1 : 0;
+		return Platform.target() == PlatformTarget.LINUX_X86_64 ? 1 : Platform.target() == PlatformTarget.LINUX_ARM64 ? 1 : Platform.target() == PlatformTarget.MACOS_X86_64 ? 1 : Platform.target() == PlatformTarget.MACOS_ARM64 ? 1 : Platform.target() == PlatformTarget.WINDOWS_X86_64 ? 0 : Platform.target() == PlatformTarget.LINUX_X86_64_GLIBC ? 1 : Platform.target() == PlatformTarget.LINUX_ARM64_GLIBC ? 1 : Platform.target() == PlatformTarget.ANDROID_X86_64 ? 1 : Platform.target() == PlatformTarget.ANDROID_ARM64 ? 1 : 0;
 
 	public static var PROT_WRITE(get, never):Int;
 
 	static inline function get_PROT_WRITE():Int
-		return Platform.target() == 0 ? 2 : Platform.target() == 1 ? 2 : Platform.target() == 2 ? 2 : Platform.target() == 3 ? 2 : Platform.target() == 4 ? 0 : Platform.target() == 7 ? 2 : Platform.target() == 8 ? 2 : Platform.target() == 9 ? 2 : Platform.target() == 10 ? 2 : 0;
+		return Platform.target() == PlatformTarget.LINUX_X86_64 ? 2 : Platform.target() == PlatformTarget.LINUX_ARM64 ? 2 : Platform.target() == PlatformTarget.MACOS_X86_64 ? 2 : Platform.target() == PlatformTarget.MACOS_ARM64 ? 2 : Platform.target() == PlatformTarget.WINDOWS_X86_64 ? 0 : Platform.target() == PlatformTarget.LINUX_X86_64_GLIBC ? 2 : Platform.target() == PlatformTarget.LINUX_ARM64_GLIBC ? 2 : Platform.target() == PlatformTarget.ANDROID_X86_64 ? 2 : Platform.target() == PlatformTarget.ANDROID_ARM64 ? 2 : 0;
 
 	public static var MADV_DONTNEED(get, never):Int;
 
 	static inline function get_MADV_DONTNEED():Int
-		return Platform.target() == 0 ? 4 : Platform.target() == 1 ? 4 : Platform.target() == 2 ? 4 : Platform.target() == 3 ? 4 : Platform.target() == 4 ? 0 : Platform.target() == 7 ? 4 : Platform.target() == 8 ? 4 : Platform.target() == 9 ? 4 : Platform.target() == 10 ? 4 : 0;
+		return Platform.target() == PlatformTarget.LINUX_X86_64 ? 4 : Platform.target() == PlatformTarget.LINUX_ARM64 ? 4 : Platform.target() == PlatformTarget.MACOS_X86_64 ? 4 : Platform.target() == PlatformTarget.MACOS_ARM64 ? 4 : Platform.target() == PlatformTarget.WINDOWS_X86_64 ? 0 : Platform.target() == PlatformTarget.LINUX_X86_64_GLIBC ? 4 : Platform.target() == PlatformTarget.LINUX_ARM64_GLIBC ? 4 : Platform.target() == PlatformTarget.ANDROID_X86_64 ? 4 : Platform.target() == PlatformTarget.ANDROID_ARM64 ? 4 : 0;
 
 	public static var MADV_HUGEPAGE(get, never):Int;
 
 	static inline function get_MADV_HUGEPAGE():Int
-		return Platform.target() == 0 ? 14 : Platform.target() == 1 ? 14 : Platform.target() == 2 ? 0 : Platform.target() == 3 ? 0 : Platform.target() == 4 ? 0 : Platform.target() == 7 ? 14 : Platform.target() == 8 ? 14 : Platform.target() == 9 ? 14 : Platform.target() == 10 ? 14 : 0;
+		return Platform.target() == PlatformTarget.LINUX_X86_64 ? 14 : Platform.target() == PlatformTarget.LINUX_ARM64 ? 14 : Platform.target() == PlatformTarget.MACOS_X86_64 ? 0 : Platform.target() == PlatformTarget.MACOS_ARM64 ? 0 : Platform.target() == PlatformTarget.WINDOWS_X86_64 ? 0 : Platform.target() == PlatformTarget.LINUX_X86_64_GLIBC ? 14 : Platform.target() == PlatformTarget.LINUX_ARM64_GLIBC ? 14 : Platform.target() == PlatformTarget.ANDROID_X86_64 ? 14 : Platform.target() == PlatformTarget.ANDROID_ARM64 ? 14 : 0;
 
 	public static var SC_PAGESIZE(get, never):Int;
 
 	static inline function get_SC_PAGESIZE():Int
-		return Platform.target() == 0 ? 30 : Platform.target() == 1 ? 30 : Platform.target() == 2 ? 29 : Platform.target() == 3 ? 29 : Platform.target() == 4 ? 0 : Platform.target() == 7 ? 30 : Platform.target() == 8 ? 30 : Platform.target() == 9 ? 39 : Platform.target() == 10 ? 39 : 0;
+		return Platform.target() == PlatformTarget.LINUX_X86_64 ? 30 : Platform.target() == PlatformTarget.LINUX_ARM64 ? 30 : Platform.target() == PlatformTarget.MACOS_X86_64 ? 29 : Platform.target() == PlatformTarget.MACOS_ARM64 ? 29 : Platform.target() == PlatformTarget.WINDOWS_X86_64 ? 0 : Platform.target() == PlatformTarget.LINUX_X86_64_GLIBC ? 30 : Platform.target() == PlatformTarget.LINUX_ARM64_GLIBC ? 30 : Platform.target() == PlatformTarget.ANDROID_X86_64 ? 39 : Platform.target() == PlatformTarget.ANDROID_ARM64 ? 39 : 0;
 
 	public static var POLLFD_SIZE(get, never):Int;
 
 	static inline function get_POLLFD_SIZE():Int
-		return Platform.target() == 0 ? 8 : Platform.target() == 1 ? 8 : Platform.target() == 2 ? 8 : Platform.target() == 3 ? 8 : Platform.target() == 4 ? 16 : Platform.target() == 7 ? 8 : Platform.target() == 8 ? 8 : Platform.target() == 9 ? 8 : Platform.target() == 10 ? 8 : 16;
+		return Platform.target() == PlatformTarget.LINUX_X86_64 ? 8 : Platform.target() == PlatformTarget.LINUX_ARM64 ? 8 : Platform.target() == PlatformTarget.MACOS_X86_64 ? 8 : Platform.target() == PlatformTarget.MACOS_ARM64 ? 8 : Platform.target() == PlatformTarget.WINDOWS_X86_64 ? 16 : Platform.target() == PlatformTarget.LINUX_X86_64_GLIBC ? 8 : Platform.target() == PlatformTarget.LINUX_ARM64_GLIBC ? 8 : Platform.target() == PlatformTarget.ANDROID_X86_64 ? 8 : Platform.target() == PlatformTarget.ANDROID_ARM64 ? 8 : 16;
 
 	public static var POLLFD_EVENTS(get, never):Int;
 
 	static inline function get_POLLFD_EVENTS():Int
-		return Platform.target() == 0 ? 4 : Platform.target() == 1 ? 4 : Platform.target() == 2 ? 4 : Platform.target() == 3 ? 4 : Platform.target() == 4 ? 8 : Platform.target() == 7 ? 4 : Platform.target() == 8 ? 4 : Platform.target() == 9 ? 4 : Platform.target() == 10 ? 4 : 8;
+		return Platform.target() == PlatformTarget.LINUX_X86_64 ? 4 : Platform.target() == PlatformTarget.LINUX_ARM64 ? 4 : Platform.target() == PlatformTarget.MACOS_X86_64 ? 4 : Platform.target() == PlatformTarget.MACOS_ARM64 ? 4 : Platform.target() == PlatformTarget.WINDOWS_X86_64 ? 8 : Platform.target() == PlatformTarget.LINUX_X86_64_GLIBC ? 4 : Platform.target() == PlatformTarget.LINUX_ARM64_GLIBC ? 4 : Platform.target() == PlatformTarget.ANDROID_X86_64 ? 4 : Platform.target() == PlatformTarget.ANDROID_ARM64 ? 4 : 8;
 
 	public static var POLLFD_REVENTS(get, never):Int;
 
 	static inline function get_POLLFD_REVENTS():Int
-		return Platform.target() == 0 ? 6 : Platform.target() == 1 ? 6 : Platform.target() == 2 ? 6 : Platform.target() == 3 ? 6 : Platform.target() == 4 ? 10 : Platform.target() == 7 ? 6 : Platform.target() == 8 ? 6 : Platform.target() == 9 ? 6 : Platform.target() == 10 ? 6 : 10;
+		return Platform.target() == PlatformTarget.LINUX_X86_64 ? 6 : Platform.target() == PlatformTarget.LINUX_ARM64 ? 6 : Platform.target() == PlatformTarget.MACOS_X86_64 ? 6 : Platform.target() == PlatformTarget.MACOS_ARM64 ? 6 : Platform.target() == PlatformTarget.WINDOWS_X86_64 ? 10 : Platform.target() == PlatformTarget.LINUX_X86_64_GLIBC ? 6 : Platform.target() == PlatformTarget.LINUX_ARM64_GLIBC ? 6 : Platform.target() == PlatformTarget.ANDROID_X86_64 ? 6 : Platform.target() == PlatformTarget.ANDROID_ARM64 ? 6 : 10;
 
 	public static var POLLIN(get, never):Int;
 
 	static inline function get_POLLIN():Int
-		return Platform.target() == 0 ? 1 : Platform.target() == 1 ? 1 : Platform.target() == 2 ? 1 : Platform.target() == 3 ? 1 : Platform.target() == 4 ? 768 : Platform.target() == 7 ? 1 : Platform.target() == 8 ? 1 : Platform.target() == 9 ? 1 : Platform.target() == 10 ? 1 : 768;
+		return Platform.target() == PlatformTarget.LINUX_X86_64 ? 1 : Platform.target() == PlatformTarget.LINUX_ARM64 ? 1 : Platform.target() == PlatformTarget.MACOS_X86_64 ? 1 : Platform.target() == PlatformTarget.MACOS_ARM64 ? 1 : Platform.target() == PlatformTarget.WINDOWS_X86_64 ? 768 : Platform.target() == PlatformTarget.LINUX_X86_64_GLIBC ? 1 : Platform.target() == PlatformTarget.LINUX_ARM64_GLIBC ? 1 : Platform.target() == PlatformTarget.ANDROID_X86_64 ? 1 : Platform.target() == PlatformTarget.ANDROID_ARM64 ? 1 : 768;
 
 	public static var POLLOUT(get, never):Int;
 
 	static inline function get_POLLOUT():Int
-		return Platform.target() == 0 ? 4 : Platform.target() == 1 ? 4 : Platform.target() == 2 ? 4 : Platform.target() == 3 ? 4 : Platform.target() == 4 ? 16 : Platform.target() == 7 ? 4 : Platform.target() == 8 ? 4 : Platform.target() == 9 ? 4 : Platform.target() == 10 ? 4 : 16;
+		return Platform.target() == PlatformTarget.LINUX_X86_64 ? 4 : Platform.target() == PlatformTarget.LINUX_ARM64 ? 4 : Platform.target() == PlatformTarget.MACOS_X86_64 ? 4 : Platform.target() == PlatformTarget.MACOS_ARM64 ? 4 : Platform.target() == PlatformTarget.WINDOWS_X86_64 ? 16 : Platform.target() == PlatformTarget.LINUX_X86_64_GLIBC ? 4 : Platform.target() == PlatformTarget.LINUX_ARM64_GLIBC ? 4 : Platform.target() == PlatformTarget.ANDROID_X86_64 ? 4 : Platform.target() == PlatformTarget.ANDROID_ARM64 ? 4 : 16;
 
 
 	// Windows: a Win32 error as the errno OCaml's runtime maps it to (caml_win32_maperr)

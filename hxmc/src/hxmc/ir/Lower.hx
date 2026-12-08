@@ -204,7 +204,7 @@ class Lower {
 	// whether it is of this target (its __init__ runs, findHosts, and
 	// reflection finds it by types and @:keep, ClassInfo.otherTarget)
 	public static function ofTarget(c:TClass):Bool {
-		// @:hxmc.android: the Android targets' only (Platform.target() 9 and 10)
+		// @:hxmc.android: the Android targets' only (Platform.isAndroid())
 		if (hasMeta(":hxmc.android", c.clMeta) && targetCode >= 0 && targetCode < 9) return false;
 		// @:hxmc.ios: UIKit's targets only (Platform.apple() 1 to 3: iOS, its simulator, Mac Catalyst)
 		if (hasMeta(":hxmc.ios", c.clMeta) && targetPlatform >= 0 && targetPlatform < 1) return false;
