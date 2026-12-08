@@ -487,7 +487,8 @@ class ModuleWriter extends Generator {
 		});
 		var rt = new StringBuf();
 		rt.add(header());
-		rt.add(runtimeModule(rtSource));
+		// (nothing used: no `export` of nothing)
+		if (rtSource.trim() != "") rt.add(runtimeModule(rtSource));
 		sys.io.File.saveContent(Path.join([dir, RUNTIME]), rt.toString());
 		writeExterns(dir);
 		// Included files go into one module that the entry imports before anything else.
