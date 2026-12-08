@@ -654,6 +654,7 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
 					x.base = use(i.a);
 					x.disp = i.op == Add ? imm : -imm;
 					x.size = size;
+					x.imm2 = size == 4 ? 4 : 0;
 					return;
 				}
 				var o = switch i.op {

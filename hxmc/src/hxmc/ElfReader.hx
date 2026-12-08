@@ -74,6 +74,7 @@ class ElfReader {
 			case 312: RA64GotLo12;
 			case 549: RA64TlsLeHi12;
 			case 551: RA64TlsLeLo12Nc;
+			case 263: RA64MovwG0;
 			case 264: RA64MovwG0Nc;
 			case 266: RA64MovwG1Nc;
 			case 280: RA64Cond19;
@@ -84,6 +85,8 @@ class ElfReader {
 			case 0x1004: RSecRel32;
 			case 0x1005: RImgRel32;
 			case 0x1006: RAbs32S;
+			case 0x1007: RA64SecRelU12L;
+			case 0x1008: RA64TlsLeU12L;
 			case _: throw "hxmc: aarch64 relocation type " + t + " in the runtime object";
 		}
 	}

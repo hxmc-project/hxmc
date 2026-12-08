@@ -318,6 +318,12 @@ class Asm {
 			}
 	}
 
+	// a 16-bit absolute symbol value: movz alone (checked at link time)
+	public function movSym16(x:Bool, d:Int, s:Symbol, addend:Int) {
+		reloc(RA64MovwG0, s, addend);
+		movz(x, d, 0, 0);
+	}
+
 	// a 32-bit absolute symbol value: movz + movk with relocations
 	public function movSym(x:Bool, d:Int, s:Symbol, addend:Int) {
 		reloc(RA64MovwG0Nc, s, addend);
@@ -520,12 +526,12 @@ class Asm {
 		return false;
 	}
 
-	// [n + m << (shift ? scale : 0)]
-	public function ldstR(load:Bool, size:Int, signed:Bool, x:Bool, t:Int, n:Int, m:Int, shift:Bool) {
+	// [n + m << (shift ? scale : 0)] (option: 3 lsl 64-bit, 6 sxtw 32-bit sign-extended)
+	public function ldstR(load:Bool, size:Int, signed:Bool, x:Bool, t:Int, n:Int, m:Int, shift:Bool, option = 3) {
 		var float = t >= 32;
 		var base = ldstBase(size, load, signed, x, float) & ~0x01000000;
-		// register offset: bit 21, option 011 (lsl), S
-		w(base | 0x00200800 | (m << 16) | (3 << 13) | ((shift ? 1 : 0) << 12) | (n << 5) | (t & 31));
+		// register offset: bit 21, option (011 lsl, 110 sxtw), S
+		w(base | 0x00200800 | (m << 16) | (option << 13) | ((shift ? 1 : 0) << 12) | (n << 5) | (t & 31));
 	}
 
 	// a load or store at a symbol's :lo12: offset (after adrp), scaled by

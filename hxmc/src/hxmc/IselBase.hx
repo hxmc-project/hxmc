@@ -173,7 +173,9 @@ class IselBase {
 		return switch i.op {
 			case Load: i.ty == I32 && i.size <= 4 && (!nonNeg || i.size < 4 && !i.signed);
 			case Const: i.ty == I32 && i.sym == null && i.imm >= 0;
+			case Cmp: true;
 			// (32-bit operations: the upper half zeroed; x >>> k, x & c not negative)
+			case Add | Sub | Mul | Div | UDiv | Rem | URem | Neg | Not | F2I if (!nonNeg && i.ty == I32): true;
 			case Shr | Shl if (i.ty == I32 && nonNegConst(i.b) && m.vals[i.b].imm & 31 != 0): !nonNeg || i.op == Shr;
 			case And if (i.ty == I32): !nonNeg || nonNegConst(i.a) || nonNegConst(i.b);
 			case Or | Xor if (i.ty == I32 && depth < 2):
