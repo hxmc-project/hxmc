@@ -633,12 +633,13 @@ class MemLower extends MirWriter {
 	}
 
 	// a Dynamic as a number: an Int's box read inline (and as a Float, a
-	// Float's), any other value by the runtime (null, a Bool, the other kind)
-	function unboxTo(t:Ty, v:Int):Int
+	// Float's), any other value by the runtime (null, a Bool, the other kind);
+	// on a cold slow path, call the runtime directly to avoid code bloat
+	function unboxTo(t:Ty, v:Int, cold = false):Int
 		return switch t {
-			case TI32: unboxInline(TI32, v, "hx_unbox_int");
-			case TBool: unboxInline(TBool, v, "hx_unbox_bool");
-			case TF64: unboxInline(TF64, v, "hx_unbox_float");
+			case TI32: cold ? call("hx_unbox_int", vector(v), I32) : unboxInline(TI32, v, "hx_unbox_int");
+			case TBool: cold ? call("hx_unbox_bool", vector(v), I32) : unboxInline(TBool, v, "hx_unbox_bool");
+			case TF64: cold ? call("hx_unbox_float", vector(v), F64) : unboxInline(TF64, v, "hx_unbox_float");
 			case TI64: call("hx_unbox_i64", vector(v), I64);
 			case _: v;
 		};
@@ -1223,33 +1224,35 @@ class MemLower extends MirWriter {
 		return readVar(res, cur);
 	}
 
-	function kindMatch(c:Int, t:Ty):Int {
+	function branchKindMatch(c:Int, t:Ty, hit:MBlock, miss:MBlock) {
 		var kind = load(I32, 1, c, Abi.IC_KIND);
-		return switch t {
+		switch t {
 			case TI32 | TBool:
-				var r = newVar(I32);
-				writeVar(r, cur, cmp(CEq, kind, iconst("i".code)));
-				var no = newBlock(), join = newBlock();
-				br(readVar(r, cur), join, no);
+				var no = newBlock();
+				br(cmp(CEq, kind, iconst("i".code)), hit, no);
 				seal(no);
 				cur = no;
-				writeVar(r, cur, cmp(CEq, kind, iconst("b".code)));
-				jmp(join);
-				seal(join);
-				cur = join;
-				readVar(r, cur);
-			case TF64: cmp(CEq, kind, iconst("f".code));
-			case TI64 | TId: cmp(CEq, kind, iconst("l".code));
+				br(cmp(CEq, kind, iconst("b".code)), hit, miss);
+			case TF64:
+				br(cmp(CEq, kind, iconst("f".code)), hit, miss);
+			case TI64 | TId:
+				br(cmp(CEq, kind, iconst("l".code)), hit, miss);
 			// (a type parameter's word, read: a reference's slot or a word's;
 			// never stored through a structure, FnLower.stored)
-			case t if (Ir.isWord(t)): op2(Or, I32, cmp(CEq, kind, iconst("p".code)), cmp(CEq, kind, iconst("t".code)));
-			case _: cmp(CEq, kind, iconst("p".code));
+			case t if (Ir.isWord(t)):
+				var no = newBlock();
+				br(cmp(CEq, kind, iconst("p".code)), hit, no);
+				seal(no);
+				cur = no;
+				br(cmp(CEq, kind, iconst("t".code)), hit, miss);
+			case _:
+				br(cmp(CEq, kind, iconst("p".code)), hit, miss);
 		}
 	}
 
-	// a field at a dynamic location (rt_icache.slot - 1)
+	// a field at a dynamic location (rt_icache.slot - 1, known non-negative)
 	function slotLoadDyn(o:Int, loc:Int, t:Ty):Int {
-		var ix = op1(SExt, I64, loc);
+		var ix = op1(ZExt, I64, loc);
 		return switch t {
 			case TRef(_) | TI64 | TId: loadM(Opt.MField, I64, 8, o, 0, false, ix, 8);
 			case TF64: loadM(Opt.MField, F64, 8, o, 0, false, ix, 8);
@@ -1284,14 +1287,14 @@ class MemLower extends MirWriter {
 		br(cmp(CGt, slot, iconst(0)), chk, miss);
 		seal(chk);
 		cur = chk;
-		br(kindMatch(c, t), hit, miss);
+		branchKindMatch(c, t, hit, miss);
 		seal(hit);
 		seal(miss);
 		cur = hit;
 		writeVar(res, cur, slotLoadDyn(o, op2(Sub, I32, slot, iconst(1)), t));
 		jmp(join);
 		cur = miss;
-		writeVar(res, cur, unboxTo(t, call("hx_anon_get_slow", vector(o, fid), I64)));
+		writeVar(res, cur, unboxTo(t, call("hx_anon_get_slow", vector(o, fid), I64), true));
 		jmp(join);
 		coldNew = false;
 		seal(join);
@@ -1310,12 +1313,12 @@ class MemLower extends MirWriter {
 		br(cmp(CGt, slot, iconst(0)), chk, miss);
 		seal(chk);
 		cur = chk;
-		br(kindMatch(c, o.t), hit, miss);
+		branchKindMatch(c, o.t, hit, miss);
 		slotOf.set(x.id, slot);
 	}
 
 	function anonStore(o:Int, v:Int, slot:Int, t:Ty) {
-		var loc = op1(SExt, I64, op2(Sub, I32, slot, iconst(1)));
+		var loc = op1(ZExt, I64, op2(Sub, I32, slot, iconst(1)));
 		switch t {
 			case TRef(_): setPtr(o, op2(Add, I64, o, op2(Shl, I64, loc, iconst(3))), v, Opt.MField);
 			case TF64 | TI64 | TId: storeM(Opt.MField, 8, o, 0, v, loc, 8);

@@ -64,8 +64,28 @@ class Emit implements hxmc.Target.Emitter {
 		ops.push(y);
 	}
 
-	public function allocStub(name:String, lo:Int, tySym:Null<String>, tyVal:Int, bytes:Int):Bool
-		return false;
+	// absolute symbols guaranteed to fit in unsigned 16 bits (0..65535)
+	static function is16BitSym(name:String, addend:Int):Bool {
+		if (addend > 0 || addend < -0xffff) return false;
+		return StringTools.startsWith(name, "TY_") || StringTools.startsWith(name, "TYSPAN_") || StringTools.startsWith(name, "FID_")
+			|| StringTools.startsWith(name, "SIG_");
+	}
+
+	// the arguments of hxmc_alloc_slow, then a tail-jump to it (no frame)
+	public function allocStub(name:String, lo:Int, tySym:Null<String>, tyVal:Int, bytes:Int):Bool {
+		text.buf.align(4, 0);
+		start = text.buf.len;
+		ops.resize(0);
+		a.movI(false, 0, lo, 0);
+		if (tySym != null) {
+			var s = obj.sym(tySym);
+			if (is16BitSym(tySym, 0)) a.movSym16(false, 1, s, 0) else a.movSym(false, 1, s, 0);
+		} else a.movI(false, 1, tyVal, 0);
+		a.movI(false, 2, bytes, 0);
+		a.bSym(obj.sym("hxmc_alloc_slow"));
+		obj.funcs.push(new FuncRec(obj.define(name, text, start, text.buf.len - start, true), Vector.fromArrayCopy(ops)));
+		return true;
+	}
 
 	// the runtime's stubs (MirBuild.STUB_*), in the C convention
 	public function stub(name:String) {
@@ -125,8 +145,11 @@ class Emit implements hxmc.Target.Emitter {
 		a.b = text.buf;
 	}
 
+	var epiLabel = -1; // the shared epilogue (this function's first)
+	var coldBlock = false; // (the block being written)
+
 	public function func(f:LFunc, usedRegs:Vector<Bool>, global:Bool):Symbol {
-		text.buf.align(16, 0);
+		text.buf.align(4, 0);
 		start = text.buf.len;
 		a.reset();
 		ops.resize(0);
@@ -203,6 +226,7 @@ class Emit implements hxmc.Target.Emitter {
 			}
 		subSp(split);
 		op(Unwind.ENDPROLOGUE);
+		epiLabel = -1;
 		// (a move of a register to itself: a 32-bit one zero-extends)
 		f.threadJumps(i -> (i.op : AOp) == B, i -> (i.op : AOp) == MOV && i.d == i.s1 && (i.d >= 32 || i.size != 4));
 		// (every return writes its epilogue: a copied return block is a jump less)
@@ -212,12 +236,42 @@ class Emit implements hxmc.Target.Emitter {
 			case CMP | CMPI | FCMP: true;
 			case _: false;
 		}, i -> i.cond ^= 1, 2);
+		// a 4-byte store of a 32-bit zero-extended value (or wzr), then of wzr
+		// just after it (an object's header: its type index, then 0): one 8-byte store
+		for (b in f.blocks) {
+			var z32 = new Vector<Bool>(32);
+			var ins = b.ins, n = 0, j = 0;
+			while (j < ins.length) {
+				var x = ins[j], y = j + 1 < ins.length ? ins[j + 1] : null;
+				ins[n++] = x;
+				j++;
+				if (y != null && (x.op : AOp) == STORE && (y.op : AOp) == STORE && x.size == 4 && y.size == 4 && y.s1 == ZR && x.s1 < 32
+					&& (x.s1 == ZR || z32[x.s1]) && x.index < 0 && y.index < 0 && x.sym == null && y.sym == null && y.base == x.base
+					&& y.slot == x.slot && (x.disp & 7) == 0 && y.disp == x.disp + 4) {
+					x.size = 8;
+					j++;
+				} else if ((x.op : AOp) == CALL) {
+					for (r in 0...32)
+						z32[r] = false;
+				} else if (x.d >= 0 && x.d < 32) {
+					z32[x.d] = switch (x.op : AOp) {
+						case MOVI | ALU | ALUI | MUL | SDIV | MSUB | SHIFT | SHIFTI | NEG | MVN | CSEL | FCVTZS | LDAR | ATOMIC: x.size == 4;
+						case MOV: x.size == 4 && x.s1 < 32;
+						case LOAD: x.size <= 4 && !x.flag;
+						case CSET | FMOVWS: true;
+						case _: false;
+					};
+				}
+			}
+			ins.resize(n);
+		}
 		for (b in f.blocks)
 			b.label = a.newLabel();
 		var tables:Array<{label:Int, entries:haxe.ds.Vector<LBlock>}> = [];
 		for (bi in 0...f.blocks.length) {
 			var b = f.blocks[bi];
 			a.bind(b.label);
+			coldBlock = b.cold;
 			var next = bi + 1 < f.blocks.length ? f.blocks[bi + 1] : null;
 			LFunc.fallThrough(b, next, i -> (i.op : AOp) == B, i -> (i.op : AOp) == BCOND || (i.op : AOp) == CBZ, i -> if ((i.op : AOp) == CBZ) i.flag = !i.flag else i.cond ^= 1);
 			for (i in b.ins)
@@ -328,8 +382,10 @@ class Emit implements hxmc.Target.Emitter {
 				op(Unwind.RESTORE, saved[k], saveOff[k]);
 				k++;
 			}
-		a.movSp(SP, Asm.FP);
-		op(Unwind.SPFP);
+		if (frameSize > 0) {
+			a.movSp(SP, Asm.FP);
+			op(Unwind.SPFP);
+		}
 		a.pair(true, Asm.FP, Asm.LR, SP, 16, 2);
 		op(Unwind.RESTOREFPLR, 16);
 		if (signs) {
@@ -384,7 +440,7 @@ class Emit implements hxmc.Target.Emitter {
 			return;
 		}
 		if (i.index >= 0) {
-			a.ldstR(load, i.size, signedLoad, i.size == 8, t, i.base, i.index, i.scale != 1);
+			a.ldstR(load, i.size, signedLoad, i.size == 8, t, i.base, i.index, i.scale != 1, i.imm2 == 6 ? 6 : 3);
 			return;
 		}
 		ldst(load, i.size, signedLoad, t, i.base, i.disp, i.size == 8);
@@ -402,7 +458,10 @@ class Emit implements hxmc.Target.Emitter {
 				if (i.d >= 32 && i.s1 >= 32 && i.size == 16) a.movV(i.d, i.s1) else if (i.d >= 32 && i.s1 >= 32) a.fmovR(i.d, i.s1) else if (i.d >= 32) a.fmovFromGpr(i.d, i.s1) else if (i.s1 >= 32) a.fmovToGpr(i.d, i.s1)
 				else if (i.d != i.s1 || i.size == 4) a.movR(i.size == 4 ? false : true, i.d, i.s1);
 			case MOVI:
-				if (i.isym != null) a.movSym(x, i.d, obj.sym(i.isym), i.imm) else a.movI(x, i.d, i.imm, x ? i.imm2 : 0);
+				if (i.isym != null) {
+					var s = obj.sym(i.isym);
+					if (is16BitSym(i.isym, i.imm)) a.movSym16(x, i.d, s, i.imm) else a.movSym(x, i.d, s, i.imm);
+				} else a.movI(x, i.d, i.imm, x ? i.imm2 : 0);
 			case MOVF:
 				var bytes = haxe.io.Bytes.alloc(8);
 				bytes.setDouble(0, i.f);
@@ -487,7 +546,15 @@ class Emit implements hxmc.Target.Emitter {
 			case CALL:
 				if (i.sym != null) a.blSym(obj.sym(i.sym)) else a.blr(i.s1);
 			case RET:
-				epilogue();
+				// the first return's epilogue is shared: later ones jump to it
+				// when it is longer than the jump (cold paths, or frames with saved registers)
+				if (epiLabel >= 0 && (coldBlock || saved.length > 0)) a.bLabel(epiLabel) else {
+					var at = text.buf.len;
+					var l = a.newLabel();
+					a.bind(l);
+					epilogue();
+					if (text.buf.len - at > 4) epiLabel = l;
+				}
 			case B:
 				if (i.target != next) a.bLabel(i.target.label);
 			case BCOND:
@@ -502,48 +569,41 @@ class Emit implements hxmc.Target.Emitter {
 				a.addSubR(0, true, X16, X16, X17);
 				a.br(X16);
 			case TLSLOAD if (i.s2 >= 0):
-				// [base + offset]: add x16, base, #hi12, lsl 12; ldr d, [x16, #lo12]
 				var s = tlsSym(i.sym);
-				a.reloc(RA64SecRelHi12, s, 0);
-				a.addSubI(0, true, X16, i.s2, 0, true);
-				a.reloc(RA64SecRelLo12L, s, 0);
-				a.ldst(true, 8, false, true, i.d, X16, 0);
+				a.reloc(RA64SecRelU12L, s, 0);
+				a.ldst(true, 8, false, true, i.d, i.s2, 0);
 			case TLSSTORE if (i.s2 >= 0):
 				var s = tlsSym(i.sym);
-				a.reloc(RA64SecRelHi12, s, 0);
-				a.addSubI(0, true, X16, i.s2, 0, true);
-				a.reloc(RA64SecRelLo12L, s, 0);
-				a.ldst(false, 8, false, true, i.s1, X16, 0);
+				a.reloc(RA64SecRelU12L, s, 0);
+				a.ldst(false, 8, false, true, i.s1, i.s2, 0);
 			case TLSLOAD:
-				a.tlsAddr(X16, tlsSym(i.sym));
+				var s = tlsSym(i.sym);
+				a.mrsTp(X16);
+				a.reloc(RA64TlsLeU12L, s, 0);
 				a.ldst(true, 8, false, true, i.d, X16, 0);
 			case TLSSTORE:
-				a.tlsAddr(X16, tlsSym(i.sym));
+				var s = tlsSym(i.sym);
+				a.mrsTp(X16);
+				a.reloc(RA64TlsLeU12L, s, 0);
 				a.ldst(false, 8, false, true, i.s1, X16, 0);
 			case TEBLOAD:
 				a.ldst(true, 8, false, true, i.d, 18, i.imm);
 			case TLSBASE:
 				// Apple's TLV access inline (dyld's _tlv_get_addr): the image's
-				// descriptor (hxmc_tls_start: offset 0) holds the pthread key whose
-				// slot in the thread's TSD array (tpidrro_el0) is its block; an empty
-				// slot (the thread's first access) calls the thunk, which keeps every
-				// register but x0, x16, x17 and lr (the TLV convention): x0 and lr
-				// are kept here, so the function stays a leaf
+				// descriptor (hxmc_tls_start: offset 0) holds the pthread key at +8
+				// whose slot in the thread's TSD array (tpidrro_el0) is its block; an
+				// empty slot (the thread's first access) calls hxmc_tls_slow, which
+				// preserves all allocatable registers and returns the block in x16
 				var desc = obj.sym("hxmc_tls_start"), done = a.newLabel();
-				a.adrSym(X16, desc, 0);
-				a.ldst(true, 8, false, true, X17, X16, 8);
+				a.adrp(X16, desc, 8);
+				a.ldstSymLo(true, 8, false, true, X17, X16, desc, 8);
 				a.mrsTpRo(X16);
 				a.logicI(0, true, X16, X16, -8, -1);
-				a.ldstR(true, 8, false, true, X16, X16, X17, true);
-				a.cbz(true, X16, done, true);
-				a.pair(false, 0, 30, 31, -16, 1);
-				a.adrSym(0, desc, 0);
-				a.ldst(true, 8, false, true, X16, 0, 0);
-				a.blr(X16);
-				a.movR(true, X16, 0);
-				a.pair(true, 0, 30, 31, 16, 2);
-				a.bind(done);
+				a.ldstR(true, 8, false, true, i.d, X16, X17, true);
+				a.cbz(true, i.d, done, true);
+				a.blSym(obj.sym("hxmc_tls_slow"));
 				a.movR(true, i.d, X16);
+				a.bind(done);
 			case BRK:
 				a.brk();
 			case LDAR:
