@@ -65,6 +65,7 @@ class Mark {
 		buf = Os.reserve((BUF_BYTES : I64));
 		if (buf.isNull()) Gc.die("cannot reserve the mark buffer\n");
 		bufEpoch = 1;
+		bufPeak = 0;
 		incremental = Os.envInt("RT_INCREMENTAL", 1) != 0;
 		sliceCap = Os.envInt("RT_SLICE_MS", 5) / 1000;
 	}
@@ -529,6 +530,10 @@ class Mark {
 		Gc.markSweep = false;
 		closeSpan();
 		sweep();
+		if (Gc.releasePages && bufPeak > (65536 : I64)) {
+			Os.decommit(buf, bufPeak);
+			bufPeak = 0;
+		}
 		var collected = used;
 		used = marked;
 		Gc.majorLimitLive(marked, collected, need);
@@ -571,6 +576,7 @@ class Mark {
 	static var buf:Ptr;
 	@:hxmc.export("hxmc_mark_next") static var bufNext:I64;
 	static var bufEpoch:Int;
+	static var bufPeak:I64;
 	@:hxmc.threadLocal static var myPtr:Ptr;
 	@:hxmc.threadLocal static var myEnd:Ptr;
 	@:hxmc.threadLocal static var myEpoch:Int;
@@ -594,6 +600,7 @@ class Mark {
 	@:hxmc.unsafe static function drainBuffer() {
 		var n = bufNext;
 		if (n == (0 : I64)) return;
+		if (n > bufPeak) bufPeak = n;
 		var p = buf, e = buf.addL(n);
 		while (p.ult(e)) {
 			var v = Mem.getPtr(p, 0);
@@ -619,7 +626,7 @@ class Mark {
 	// (RT_RELEASE=0 keeps them; with RT_VERIFY, filled with the nursery's
 	// pattern, so that a reference the mark missed reads it)
 	@:hxmc.unsafe static function sweep() {
-		var end = pageOf(top), run = -1;
+		var end = pageOf(top), run = -1, lastLive = -1;
 		freedPages = 0;
 		for (j in 0...end + 1) {
 			var s = j < end ? Mem.getU8(pages, j) : LIVE;
@@ -629,7 +636,10 @@ class Mark {
 				if (run < 0) run = j;
 				continue;
 			}
-			if (s == LIVE) Mem.setI8(pages, j, USED);
+			if (s == LIVE && j < end) {
+				Mem.setI8(pages, j, USED);
+				lastLive = j;
+			}
 			if (run >= 0) {
 				var a = pageAt(run), bytes = ((j - run) : I64) << PAGE_SHIFT;
 				if (Gc.releasePages) Os.decommit(a, bytes) else if (Gc.poison) LibC.memset(a, Gc.POISON, bytes);
@@ -638,6 +648,16 @@ class Mark {
 			}
 		}
 		usedPages -= freedPages;
+		var oldBitsEnd = ((end : I64) << PAGE_SHIFT) >> 6;
+		var newEnd = lastLive + 1;
+		top = pageAt(newEnd);
+		if (hint > newEnd) hint = newEnd;
+		var newBitsEnd = ((newEnd : I64) << PAGE_SHIFT) >> 6;
+		if (Gc.releasePages && newBitsEnd < oldBitsEnd) {
+			var page:I64 = Os.pageSize();
+			var lo = (newBitsEnd + page - 1) & ~(page - 1);
+			if (lo < oldBitsEnd) Os.decommit(bits.addL(lo), oldBitsEnd - lo);
+		}
 	}
 
 	@:hxmc.unsafe static inline function pageBytes():I64

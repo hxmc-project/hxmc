@@ -1081,12 +1081,28 @@ class Gc {
 		while (!t.isNull()) {
 			if (t.value.started != 0) {
 				t.value.remLen = 0;
+				if (t.value.remCap > 16384) {
+					t.value.rem = LibC.realloc(t.value.rem, 4096 * 8);
+					t.value.remCap = 4096;
+				}
 				forgetObjs(t);
+				if (t.value.robjsCap > 1024) {
+					t.value.robjs = LibC.realloc(t.value.robjs, 256 * 8);
+					t.value.robjsCap = 256;
+				}
 			}
 			t = t.value.next;
 		}
 		Threads.deadMut.value.remLen = 0;
+		if (Threads.deadMut.value.remCap > 16384) {
+			Threads.deadMut.value.rem = LibC.realloc(Threads.deadMut.value.rem, 4096 * 8);
+			Threads.deadMut.value.remCap = 4096;
+		}
 		forgetObjs(Threads.deadMut);
+		if (Threads.deadMut.value.robjsCap > 1024) {
+			Threads.deadMut.value.robjs = LibC.realloc(Threads.deadMut.value.robjs, 256 * 8);
+			Threads.deadMut.value.robjsCap = 256;
+		}
 	}
 
 	// ---- native handles: (object, resource, free function, aux) entries
@@ -1930,6 +1946,7 @@ class Gc {
 		Foreign.atMajor = Foreign.promoted;
 		Foreign.promoted = 0;
 		#if hxmc.gc_prefault
+		var fromPf = pfDoneTo;
 		if (pfState > 0) prefaultCancel();
 		#end
 		var s0 = stats ? Os.now() : 0.0;
@@ -2025,6 +2042,9 @@ class Gc {
 		// (with what the last parallel one faulted in past its end there)
 		var relEnd = fromEnd;
 		if (!fromPop.ult(fromStart) && fromPop.ult(fromStart.addL(regionBytes)) && relEnd.ult(fromPop)) relEnd = fromPop;
+		#if hxmc.gc_prefault
+		if (!fromPf.ult(fromStart) && fromPf.ult(fromStart.addL(regionBytes)) && relEnd.ult(fromPf)) relEnd = fromPf;
+		#end
 		if (releasePages) Os.decommit(fromStart, relEnd.diff(fromStart));
 		var s2 = stats ? Os.now() : 0.0;
 		var from = region(curRegion ^ 1);
@@ -2443,7 +2463,31 @@ class Gc {
 		#if hxmc.census
 		if (census != 0) Census.countYoung(youngStart, youngNext);
 		#end
-		if (full) majorAndTime(need) else {
+		if (full) {
+			majorAndTime(need);
+			// explicit NativeGc.collect(true) (need == 0): the nursery is now
+			// empty, so shrink it back to MINOR_MIN and release its dirty pages
+			// back to the OS (leaving hot allocations unaffected during bursts)
+			if (need == (0 : I64)) {
+				if (!minorFixed && minorSize > (MINOR_MIN : I64)) {
+					minorSize = MINOR_MIN;
+					promotionSize = MINOR_MIN;
+					mutators = 1;
+					lowFor = 0;
+					fewerFor = 0;
+					fewerMax = 0;
+					youngEnd = youngStart.addL(minorSize);
+					if (!Os.has("RT_TLAB_KB")) tlabSize = minorSize / 16 < (TLAB_MAX : I64) ? minorSize / 16 : TLAB_MAX;
+					if (youngEnd.ult(youngDump)) {
+						Os.coreDump(youngEnd, youngDump.diff(youngEnd), false);
+						youngDump = youngEnd;
+					}
+				}
+				if (releasePages && !poison && youngStart.ult(youngDirty)) {
+					if (Os.decommit(youngStart, youngDirty.diff(youngStart))) youngDirty = youngStart;
+				}
+			}
+		} else {
 			var before = oldPtr;
 			var used = youngNext.diff(youngStart);
 			minor();
