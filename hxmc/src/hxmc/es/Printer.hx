@@ -102,6 +102,11 @@ class Printer {
 	// hot reload: #private fields become symbol-keyed fields, because a patch's methods live in another class, which
 	// cannot reach the original's #private names (Hot)
 	public var hot = false;
+	// the ECMAScript edition, as a year. Below 2022 a class has no fields or static blocks (lowered), and below 2021
+	// there is no `??=` and no numeric separator.
+	public var es = 2022;
+	// below ES2022: the #private names of the classes being printed, as the symbols that stand for them
+	var privates:Null<Map<String, Sym>> = null;
 
 	inline function fname(n:String, ns:Ns):String return fieldName == null ? n : fieldName(n, ns);
 
@@ -125,6 +130,8 @@ class Printer {
 		p.backed = backed;
 		p.smap = smap;
 		p.hot = hot;
+		p.es = es;
+		p.privates = privates;
 		return p;
 	}
 
@@ -247,6 +254,9 @@ class Printer {
 				var code = exprStatement(e);
 				var end = code.endsWith("}") || code.endsWith("{") || code.endsWith(";") ? "" : ";";
 				buf.add(tabs(indent) + code + end + "\n");
+			case SExpr({def: EAssign("??=", a, b)}) if (es < 2021):
+				buf.add(tabs(indent) + sp("if (") + expr(ex(EBinary("==", a, ex(ENull))), SEQ) + sp(") "));
+				ifRest([st(SExpr(ex(EAssign("=", a, b), s.pos)))], null);
 			case SExpr(e):
 				line(exprStatement(e) + ";");
 			case SVar(kind, d):
@@ -321,6 +331,10 @@ class Printer {
 			case SLabel(label, body):
 				buf.add(tabs(indent) + label + ":" + nl());
 				statement(body);
+			case SClass(c) if (es < 2022 && types == null):
+				lowered(c, false);
+			case SExport({def: SClass(c)}) if (es < 2022 && types == null):
+				lowered(c, true);
 			case SClass(c):
 				implementsAliases(c);
 				buf.add(tabs(indent));
@@ -352,6 +366,69 @@ class Printer {
 			case SBlank | SGroup(_):
 				statement(s);
 		}
+	}
+
+	// Below ES2022, a class without fields or static blocks: each #private name is a symbol made before the class,
+	// and the static fields and blocks follow it in their order, as assignments and blocks. (An instance field is only
+	// ever a #private one's declaration, which is dropped.)
+	function lowered(c:ClassDecl, export:Bool) {
+		var outer = privates;
+		privates = outer == null ? new Map() : outer.copy();
+		var members = [], after = [];
+		// (a nested class's names are its own, as with #private)
+		var own = new Map<String, Bool>();
+		function declare(m:Member) switch m {
+			case MField(KPrivate(n), _, _, _) | MMethod(KPrivate(n), _, _, _) if (!own.exists(n)):
+				own.set(n, true);
+				var sym = new Sym(SLocal, c.name.name + "$private$" + ~/[^A-Za-z0-9_$]/g.replace(n, "_"));
+				line("const " + sym.name + sp(" = ") + "Symbol(" + quote(n) + ");");
+				privates.set(n, sym);
+			case MProtected(inner) | MReadonly(inner): declare(inner);
+			case _:
+		}
+		for (m in c.members) declare(m);
+		function target(k:Key):Ex {
+			var self = ex(EId(c.name));
+			return switch k {
+				case KName(n): ex(EMember(self, n));
+				case KField(n, ns): ex(EField(self, n, ns));
+				case KString(n): ex(EIndex(self, ex(EStr(n))));
+				case KPrivate(n): ex(EIndex(self, ex(EId(privates.get(n)))));
+				case KComputed(e): ex(EIndex(self, e));
+			}
+		}
+		function lower(m:Member) switch m {
+			case MField(_, v, false, _):
+				if (v != null) throw "assert";
+			case MField(k, v, true, _):
+				var t = target(k);
+				var value = v == null ? ex(EUndefined) : v;
+				// A static field is defined, not assigned: assigning would run an inherited static setter, or fail on a function's
+				// own `name` or `length`. Only a named static of a subclass, or one named like those, needs that spelled out.
+				var name = switch k {
+					case KName(n) | KString(n): n;
+					case KField(n, ns): fname(n, ns);
+					case _: null;
+				}
+				var set = if (name != null && (c.superClass != null || ["name", "length", "caller", "arguments"].contains(name)))
+					ex(ERaw([
+						RText("Object.defineProperty("), RValue(ex(EId(c.name))), RText(", "), RValue(ex(EStr(name))), RText(", { value: "), RValue(value),
+						RText(", writable: true, enumerable: true, configurable: true })")
+					]));
+				else ex(EAssign("=", t, value));
+				after.push(st(SExpr(set), value.pos));
+			case MStaticBlock(body):
+				after.push(st(SBlock(body)));
+			case MProtected(inner) | MReadonly(inner):
+				lower(inner);
+			case _:
+				members.push(m);
+		}
+		for (m in c.members) lower(m);
+		var d:ClassDecl = {name: c.name, superClass: c.superClass, members: members};
+		buf.add(tabs(indent) + (export ? "export " : "") + classDecl(d) + nl());
+		statements(after);
+		privates = outer;
 	}
 
 	function ifRest(a:Array<St>, b:Null<Array<St>>) {
@@ -470,6 +547,11 @@ class Printer {
 		case ERef(r): ref(r, e.pos);
 		case EAccessor(a, c, d): deref(accessor == null ? c : accessor(a, c, d));
 		case EBacked(p, x): deref(backed == null ? x : backed(p, x));
+		// below ES2021: `a ??= b` as `a != null ? a : a = b`, for an `a` that reads the same twice
+		case EAssign("??=", a, b) if (es < 2021):
+			if (!a.def.match(EId(_) | EMember({def: EId(_) | EThis}, _) | EField({def: EId(_) | EThis}, _, _))) throw "assert";
+			ex(ECond(ex(EBinary("!=", a, ex(ENull))), a, ex(EAssign("=", a, b))), e.pos);
+		case EPrivate(o, n) if (privates != null): ex(EIndex(o, ex(EId(privates.get(n)))), e.pos);
 		case _: e;
 	}
 
@@ -508,7 +590,8 @@ class Printer {
 			case ENull: "null";
 			case EUndefined: "undefined";
 			case EBool(b): tight ? (b ? "!0" : "!1") : b ? "true" : "false";
-			case ENum(s): s;
+			// (below ES2021 without separators: `1_000` is `1000`)
+			case ENum(s): es < 2021 ? s.replace("_", "") : s;
 			case EStr(s): quote(s);
 			case EArray(items):
 				var parts = [for (i in items) expr(i, ASSIGN)];
@@ -657,6 +740,7 @@ class Printer {
 				var n = fname(s, ns);
 				(n != s ? mark(pos, s) : "") + n;
 			case KString(s): quote(s);
+			case KPrivate(s) if (privates != null): "[" + privates.get(s).name + "]";
 			case KPrivate(s): hot ? "[" + privateSymbol(s) + "]" : "#" + s;
 			case KComputed(e): "[" + expr(e, ASSIGN) + "]";
 		}
