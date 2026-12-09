@@ -47,9 +47,11 @@ built: [hxmc.md](../hxmc.md#module-cache) and
   dependencies' hashes.
 - **Cold builds** pay for encoding (upstream's HXB writer). Start it before
   the filters end, or write less.
-- **Init macros.** Builds with `--macro` do not use the cache. Their
-  effects (`addGlobalMetadata`, `Compiler.define`, class paths) are data:
-  put them in the key.
+- **Init macros** are keyed as one read of every program module (their
+  calls and code): a program whose init macros take per-program data
+  (a list of files, of modules) shares no module with another program.
+  Keying each effect (the defines and global metadata they set, the state
+  they leave) by its own reads would let them share the rest.
 - **Typing order.** Some behaviour depends on it (monomorph resolution,
   anonymous type numbering, build macro order); restoring changes it. The
   gate covers it; keep it so.
