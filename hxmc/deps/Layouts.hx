@@ -333,9 +333,10 @@ class Layouts {
 		}
 
 	// the values of the targets (Haxe expressions, TARGETS' order) as one
-	// expression: the value, when they are all the same, else a switch on
+	// expression: the value, when they are all the same, else a test of
 	// the system, the architecture (the first that tells them apart) or the
-	// target, a case per value but the most common one, the default (what a
+	// target: `Platform.is(K) ? v : d` where one of them differs, else a
+	// switch, a case per value but the most common one, the default (what a
 	// target not listed gets); `indent` is the indentation of its line
 	static function perTarget(vs:Array<String>, indent:String):String {
 		var same = true;
@@ -369,6 +370,7 @@ class Layouts {
 				}
 				if (keys.get(v).indexOf(k) < 0) keys.get(v).push(k);
 			}
+			if (values.length == 1 && keys.get(values[0]).length == 1) return 'Platform.is(${keys.get(values[0])[0]}) ? ${values[0]} : $def';
 			var s = new StringBuf();
 			s.add('switch Platform.$key() {\n');
 			for (v in values)
@@ -384,7 +386,7 @@ class Layouts {
 			var vs = [for (r in results) r[at + k]];
 			var name = list[k][0];
 			var e = perTarget([for (v in vs) Std.string(v)], "\t\t");
-			if (e.indexOf("switch") < 0) out.add('\tpublic static inline var $name = $e;\n') else {
+			if (e.indexOf("Platform.") < 0) out.add('\tpublic static inline var $name = $e;\n') else {
 				out.add('\tpublic static var $name(get, never):Int;\n\n\tstatic inline function get_$name():Int\n\t\treturn $e;\n\n');
 			}
 		}

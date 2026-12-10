@@ -24,10 +24,7 @@ class Layouts {
 	public static var PTHREAD_COND_SIZE(get, never):Int;
 
 	static inline function get_PTHREAD_COND_SIZE():Int
-		return switch Platform.os() {
-			case WINDOWS: 0;
-			case _: 48;
-		};
+		return Platform.is(WINDOWS) ? 0 : 48;
 
 	public static var PTHREAD_CONDATTR_SIZE(get, never):Int;
 
@@ -60,10 +57,7 @@ class Layouts {
 	public static var CLOCK_MONOTONIC(get, never):Int;
 
 	static inline function get_CLOCK_MONOTONIC():Int
-		return switch Platform.os() {
-			case MACOS: 6;
-			case _: 1;
-		};
+		return Platform.is(MACOS) ? 6 : 1;
 
 	public static inline var CLOCK_REALTIME = 0;
 	public static var ETIMEDOUT(get, never):Int;
@@ -81,10 +75,7 @@ class Layouts {
 	public static var MAP_PRIVATE(get, never):Int;
 
 	static inline function get_MAP_PRIVATE():Int
-		return switch Platform.os() {
-			case WINDOWS: 0;
-			case _: 2;
-		};
+		return Platform.is(WINDOWS) ? 0 : 2;
 
 	public static var MAP_ANONYMOUS(get, never):Int;
 
@@ -108,26 +99,17 @@ class Layouts {
 	public static var PROT_READ(get, never):Int;
 
 	static inline function get_PROT_READ():Int
-		return switch Platform.os() {
-			case WINDOWS: 0;
-			case _: 1;
-		};
+		return Platform.is(WINDOWS) ? 0 : 1;
 
 	public static var PROT_WRITE(get, never):Int;
 
 	static inline function get_PROT_WRITE():Int
-		return switch Platform.os() {
-			case WINDOWS: 0;
-			case _: 2;
-		};
+		return Platform.is(WINDOWS) ? 0 : 2;
 
 	public static var MADV_DONTNEED(get, never):Int;
 
 	static inline function get_MADV_DONTNEED():Int
-		return switch Platform.os() {
-			case WINDOWS: 0;
-			case _: 4;
-		};
+		return Platform.is(WINDOWS) ? 0 : 4;
 
 	public static var MADV_HUGEPAGE(get, never):Int;
 
@@ -150,42 +132,27 @@ class Layouts {
 	public static var POLLFD_SIZE(get, never):Int;
 
 	static inline function get_POLLFD_SIZE():Int
-		return switch Platform.os() {
-			case WINDOWS: 16;
-			case _: 8;
-		};
+		return Platform.is(WINDOWS) ? 16 : 8;
 
 	public static var POLLFD_EVENTS(get, never):Int;
 
 	static inline function get_POLLFD_EVENTS():Int
-		return switch Platform.os() {
-			case WINDOWS: 8;
-			case _: 4;
-		};
+		return Platform.is(WINDOWS) ? 8 : 4;
 
 	public static var POLLFD_REVENTS(get, never):Int;
 
 	static inline function get_POLLFD_REVENTS():Int
-		return switch Platform.os() {
-			case WINDOWS: 10;
-			case _: 6;
-		};
+		return Platform.is(WINDOWS) ? 10 : 6;
 
 	public static var POLLIN(get, never):Int;
 
 	static inline function get_POLLIN():Int
-		return switch Platform.os() {
-			case WINDOWS: 768;
-			case _: 1;
-		};
+		return Platform.is(WINDOWS) ? 768 : 1;
 
 	public static var POLLOUT(get, never):Int;
 
 	static inline function get_POLLOUT():Int
-		return switch Platform.os() {
-			case WINDOWS: 16;
-			case _: 4;
-		};
+		return Platform.is(WINDOWS) ? 16 : 4;
 
 
 	// Windows: a Win32 error as the errno OCaml's runtime maps it to (caml_win32_maperr)

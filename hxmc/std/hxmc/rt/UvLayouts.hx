@@ -14,10 +14,7 @@ class UvLayouts {
 	public static var LONG_SIZE(get, never):Int;
 
 	static inline function get_LONG_SIZE():Int
-		return switch Platform.os() {
-			case WINDOWS: 4;
-			case _: 8;
-		};
+		return Platform.is(WINDOWS) ? 4 : 8;
 
 	public static inline var SOCKADDR_STORAGE_SIZE = 128;
 	public static inline var SOCKADDR_IN_SIZE = 16;
@@ -25,18 +22,12 @@ class UvLayouts {
 	public static var SA_FAMILY(get, never):Int;
 
 	static inline function get_SA_FAMILY():Int
-		return switch Platform.os() {
-			case MACOS: 1;
-			case _: 0;
-		};
+		return Platform.is(MACOS) ? 1 : 0;
 
 	public static var SA_FAMILY_SIZE(get, never):Int;
 
 	static inline function get_SA_FAMILY_SIZE():Int
-		return switch Platform.os() {
-			case MACOS: 1;
-			case _: 2;
-		};
+		return Platform.is(MACOS) ? 1 : 2;
 
 	public static inline var SIN_PORT = 2;
 	public static inline var SIN6_PORT = 2;
@@ -60,10 +51,7 @@ class UvLayouts {
 	public static var AI_ADDRLEN_SIZE(get, never):Int;
 
 	static inline function get_AI_ADDRLEN_SIZE():Int
-		return switch Platform.os() {
-			case WINDOWS: 8;
-			case _: 4;
-		};
+		return Platform.is(WINDOWS) ? 8 : 4;
 
 	public static var AI_ADDR(get, never):Int;
 
@@ -86,35 +74,23 @@ class UvLayouts {
 	public static var UV_BUF_BASE(get, never):Int;
 
 	static inline function get_UV_BUF_BASE():Int
-		return switch Platform.os() {
-			case WINDOWS: 8;
-			case _: 0;
-		};
+		return Platform.is(WINDOWS) ? 8 : 0;
 
 	public static var UV_BUF_LEN(get, never):Int;
 
 	static inline function get_UV_BUF_LEN():Int
-		return switch Platform.os() {
-			case WINDOWS: 0;
-			case _: 8;
-		};
+		return Platform.is(WINDOWS) ? 0 : 8;
 
 	public static var UV_BUF_LEN_SIZE(get, never):Int;
 
 	static inline function get_UV_BUF_LEN_SIZE():Int
-		return switch Platform.os() {
-			case WINDOWS: 4;
-			case _: 8;
-		};
+		return Platform.is(WINDOWS) ? 4 : 8;
 
 	public static inline var SIGNAL_SIGNUM = 104;
 	public static var GNI_HOST(get, never):Int;
 
 	static inline function get_GNI_HOST():Int
-		return switch Platform.os() {
-			case WINDOWS: 300;
-			case _: 252;
-		};
+		return Platform.is(WINDOWS) ? 300 : 252;
 
 	public static var GNI_SERVICE(get, never):Int;
 
@@ -135,18 +111,12 @@ class UvLayouts {
 	public static var RUSAGE_STIME(get, never):Int;
 
 	static inline function get_RUSAGE_STIME():Int
-		return switch Platform.os() {
-			case WINDOWS: 8;
-			case _: 16;
-		};
+		return Platform.is(WINDOWS) ? 8 : 16;
 
 	public static var RUSAGE_MAXRSS(get, never):Int;
 
 	static inline function get_RUSAGE_MAXRSS():Int
-		return switch Platform.os() {
-			case WINDOWS: 16;
-			case _: 32;
-		};
+		return Platform.is(WINDOWS) ? 16 : 32;
 
 	public static inline var CPU_INFO_SIZE = 56;
 	public static inline var CPU_MODEL = 0;
@@ -161,36 +131,24 @@ class UvLayouts {
 	public static var PASSWD_SIZE(get, never):Int;
 
 	static inline function get_PASSWD_SIZE():Int
-		return switch Platform.os() {
-			case WINDOWS: 32;
-			case _: 40;
-		};
+		return Platform.is(WINDOWS) ? 32 : 40;
 
 	public static inline var PASSWD_USERNAME = 0;
 	public static inline var PASSWD_UID = 8;
 	public static var PASSWD_GID(get, never):Int;
 
 	static inline function get_PASSWD_GID():Int
-		return switch Platform.os() {
-			case WINDOWS: 12;
-			case _: 16;
-		};
+		return Platform.is(WINDOWS) ? 12 : 16;
 
 	public static var PASSWD_SHELL(get, never):Int;
 
 	static inline function get_PASSWD_SHELL():Int
-		return switch Platform.os() {
-			case WINDOWS: 16;
-			case _: 24;
-		};
+		return Platform.is(WINDOWS) ? 16 : 24;
 
 	public static var PASSWD_HOMEDIR(get, never):Int;
 
 	static inline function get_PASSWD_HOMEDIR():Int
-		return switch Platform.os() {
-			case WINDOWS: 24;
-			case _: 32;
-		};
+		return Platform.is(WINDOWS) ? 24 : 32;
 
 	public static inline var PROCESS_OPTIONS_SIZE = 64;
 	public static inline var PO_EXIT_CB = 0;
@@ -205,18 +163,12 @@ class UvLayouts {
 	public static var PO_GID(get, never):Int;
 
 	static inline function get_PO_GID():Int
-		return switch Platform.os() {
-			case WINDOWS: 57;
-			case _: 60;
-		};
+		return Platform.is(WINDOWS) ? 57 : 60;
 
 	public static var UID_SIZE(get, never):Int;
 
 	static inline function get_UID_SIZE():Int
-		return switch Platform.os() {
-			case WINDOWS: 1;
-			case _: 4;
-		};
+		return Platform.is(WINDOWS) ? 1 : 4;
 
 	public static inline var STDIO_CONTAINER_SIZE = 16;
 	public static inline var STDIO_FLAGS = 0;
@@ -239,10 +191,7 @@ class UvLayouts {
 	public static var UV_REQ_TYPE_MAX(get, never):Int;
 
 	static inline function get_UV_REQ_TYPE_MAX():Int
-		return switch Platform.os() {
-			case WINDOWS: 19;
-			case _: 11;
-		};
+		return Platform.is(WINDOWS) ? 19 : 11;
 
 	public static inline var UV_TCP = 12;
 	public static inline var UV_UDP = 15;
@@ -265,10 +214,7 @@ class UvLayouts {
 	public static var UV_EINVAL(get, never):Int;
 
 	static inline function get_UV_EINVAL():Int
-		return switch Platform.os() {
-			case WINDOWS: -4071;
-			case _: -22;
-		};
+		return Platform.is(WINDOWS) ? -4071 : -22;
 
 	public static var UV_ENOBUFS(get, never):Int;
 
