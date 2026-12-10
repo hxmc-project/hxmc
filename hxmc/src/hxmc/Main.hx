@@ -203,6 +203,7 @@ class Main {
 		}))
 			throw "hxmc: a program for " + abi.name + " must be typed for it: -D hxmc.target=" + abi.name + " (also when writing its HXB)";
 		hxmc.ir.Lower.targetArm = abi.arm ? 1 : 0;
+		hxmc.ir.Lower.targetArch = abi.archCode();
 		hxmc.ir.Lower.targetCode = MirBuild.targetCode(abi);
 		hxmc.ir.Lower.targetPlatform = abi.platformCode();
 		hxmc.ir.Lower.targetMin = abi.os == "macos" ? opts.minos(abi) : 0;

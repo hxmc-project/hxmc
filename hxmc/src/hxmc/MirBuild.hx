@@ -2377,6 +2377,7 @@ class MirBuild extends MirWriter {
 				}
 			case "os": iconst(abi.osCode());
 			case "arm": iconst(abi.arm ? 1 : 0);
+			case "arch": iconst(abi.archCode());
 			case "target": iconst(targetCode(abi));
 			case "platform": iconst(abi.platformCode());
 			case "stack": exposedSlot(intLiteral(args[0], "Mem.stack"), 16);

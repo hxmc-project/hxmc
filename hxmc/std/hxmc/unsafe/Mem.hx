@@ -33,6 +33,9 @@ extern class Mem {
 	// the target: os() 0 Linux, 1 macOS, 2 Windows, 3 WASI (WebAssembly); arm() true on arm64
 	@:deprecated("Use hxmc.Platform.os()") static function os():Int;
 	@:deprecated("Use hxmc.Platform.arm()") static function arm():Bool;
+	// the architecture as a number, hxmc.PlatformArch's: 0 x86-64, 1 arm64,
+	// 2 wasm32 (Platform.arch(), the same, opaque)
+	static function arch():Int;
 	// the target as one number, hxmc.PlatformTarget's (a comparison folds):
 	// 0 linux-x86_64, 1 linux-arm64, 2 macos-x86_64, 3 macos-arm64,
 	// 4 windows-x86_64, 5 windows-arm64, 6 wasm32-wasi, 7 linux-x86_64 and

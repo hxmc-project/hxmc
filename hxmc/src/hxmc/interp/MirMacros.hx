@@ -739,6 +739,7 @@ class MirMacros implements macros.MacroEngine.IMacroEngine {
 		hxmc.ir.Lower.targetOs = abi.osCode();
 		hostCompact();
 		hxmc.ir.Lower.targetArm = abi.arm ? 1 : 0;
+		hxmc.ir.Lower.targetArch = abi.archCode();
 		hxmc.ir.Lower.targetCode = MirBuild.targetCode(abi);
 		hxmc.ir.Lower.targetPlatform = abi.platformCode();
 		hxmc.ir.Lower.targetMin = abi.os == "macos" ? opts.minos(abi) : 0;
