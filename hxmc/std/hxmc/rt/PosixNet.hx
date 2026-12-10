@@ -23,7 +23,7 @@ import hxmc.rt.PosixApi;
 // (rt_wait_fd, rt_wait_fds).
 class PosixNet {
 	static inline function mac():Bool
-		return Platform.os() == 1;
+		return Platform.is(MACOS);
 
 	@:hxmc.unsafe(gc) static inline function threads():Int
 		return Mem.getI32(Mem.sym("rt_nthreads"), 0);
@@ -346,7 +346,7 @@ class PosixNet {
 	}
 
 	@:hxmc.unsafe static function doSelect(n:Int, r:Ptr, w:Ptr, o:Ptr, tv:Ptr):Int
-		return Platform.target() == PlatformTarget.MACOS_X86_64 ? Posix.select1050(n, r, w, o, tv) : Posix.select(n, r, w, o, tv);
+		return Platform.is(MACOS_X86_64) ? Posix.select1050(n, r, w, o, tv) : Posix.select(n, r, w, o, tv);
 
 	// (an int option: its four bytes, little-endian)
 	@:hxmc.kernel static function setBool(fd:Int, level:Int, opt:Int, b:Bool):Int {

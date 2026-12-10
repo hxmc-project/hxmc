@@ -1352,7 +1352,7 @@ class Gc {
 	// arm64 (not Android on arm64, nor iOS: not run there). Windows has no
 	// processor count (Os.cpus), wasm32 its own collector
 	static inline function parSystem():Bool
-		return Platform.os() == Platform.LINUX && Platform.target() != PlatformTarget.ANDROID_ARM64 || Platform.os() == Platform.MACOS && Platform.apple() == 0;
+		return Platform.is(LINUX) && !Platform.is(ANDROID_ARM64) || Platform.is(MACOS) && Platform.apple() == 0;
 
 	// whether this minor collection copies in parallel (the helpers started
 	// with the first one that does)
@@ -2185,7 +2185,7 @@ class Gc {
 	// (an image another linker wrote), the program stops
 	@:hxmc.unsafe static function macWindow() {
 		// (the test here too: an older tool keeps the function, and __dso_handle is Mach-O's)
-		if (Platform.os() == 1) {
+		if (Platform.is(MACOS)) {
 			var h = Mem.sym("__dso_handle");
 			var n = Mem.getI32(h, 16);
 			var c = h.add(32);
@@ -2214,7 +2214,7 @@ class Gc {
 	@:hxmc.unsafe static function heapReserve(bytes:I64):Ptr {
 		if (!compactWindow()) return Os.reserve(bytes);
 		var at = (compactNext + ((2 << 20) - 1)) & ~(((2 : I64) << 20) - 1);
-		if (Platform.os() == 1) {
+		if (Platform.is(MACOS)) {
 			// (macOS: the image's segment, the program's own: mapped over)
 			if (compactLimit - at < bytes) return Ptr.nil();
 			var p = Os.mapOver(Ptr.ofI64(at), bytes);
@@ -2362,7 +2362,7 @@ class Gc {
 	@:hxmc.unsafe static function prefaultAhead(promoted:I64) {
 		if (pfState == 0) {
 			if (oldPtr.diff(oldStart) < (PF_START : I64)) return;
-			if (Platform.os() != 0) {
+			if (!Platform.is(LINUX)) {
 				pfState = -1;
 				return;
 			}
@@ -2871,7 +2871,7 @@ class Gc {
 		compactNext = ((Mem.mirHost() == 1 ? 2 : 1) : I64) << 30;
 		compactLimit = (COMPACT_LIMIT : I64) << 30;
 		// (macOS: in the image's __HXHEAP segment, LinkMachO.heapWindow)
-		if (Platform.os() == 1 && compactWindow()) macWindow();
+		if (Platform.is(MACOS) && compactWindow()) macWindow();
 		// (the image's static objects, which compressed references reach too:
 		// below 32 GB at the executable's fixed address, hxmc.Main.compactRefs)
 		if (compactWindow() && !Mem.sym("rt_types").ult(Ptr.ofI64((COMPACT_LIMIT : I64) << 30))) die("the executable is loaded above 32 GB: its compressed references (@:hxmc.compact) cannot reach it\n");
@@ -2941,7 +2941,7 @@ class Gc {
 			if (r.isNull() && regionBytes > ((512 : I64) << 20)) {
 				// (macOS's window stays reserved: no access again, not unmapped)
 				if (i == 1) {
-					if (Platform.os() == 1 && compactWindow()) Os.guard(region0, regionBytes) else Os.release(region0, regionBytes);
+					if (Platform.is(MACOS) && compactWindow()) Os.guard(region0, regionBytes) else Os.release(region0, regionBytes);
 				}
 				regionBytes = regionBytes / 2;
 				compactNext = regionsAt;
@@ -3045,7 +3045,7 @@ class Gc {
 	@:hxmc.unsafe static function procRss(out:Ptr) {
 		Mem.setI64(out, 0, 0);
 		Mem.setI64(out, 8, 0);
-		if (Platform.os() != 0) return;
+		if (!Platform.is(LINUX)) return;
 		var fd = Posix.open(Mem.cstr("/proc/self/status"), 0x80000, 0); // O_CLOEXEC
 		if (fd < 0) return;
 		var buf = Mem.stack(8192);

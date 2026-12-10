@@ -23,7 +23,7 @@ import hxmc.I64;
 class Linux {
 	// the numbers of the system calls added since Linux 5.1, the same on
 	// every architecture (asm-generic/unistd.h); older ones differ per
-	// architecture (Platform.arm())
+	// architecture (Platform.is(ARM64))
 	public static inline var SYS_io_uring_setup = 425;
 	public static inline var SYS_io_uring_enter = 426;
 	public static inline var SYS_io_uring_register = 427;

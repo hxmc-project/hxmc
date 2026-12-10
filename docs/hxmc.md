@@ -758,7 +758,9 @@ match; a closure capturing nothing is static data.
   `@:hxmc.native`, as the runtime's classes) is found only when live code
   makes it or uses its class value, and its `__init__` runs on its target
   only. A test of the target folds as the left side of `&&` and `||` too
-  (`Platform.isAndroid() && x`), so what the right side calls is not reached.
+  (`Platform.isAndroid() && x`), so what the right side calls is not reached,
+  and a `switch` on `Platform.os()`, `arch()` or `current()` keeps only the
+  case it takes.
 
   Typing meets more as well: a test of the target folds while lowering,
   after the typer has typed both branches and loaded every module they
@@ -1824,7 +1826,7 @@ program's thread, where the runtime starts.
 ### iOS
 
 `ios-arm64` and `ios-sim-arm64` share macOS arm64's libSystem, layouts and
-runtime objects (`Platform.os()` 1, `Platform.target()` `MACOS_ARM64`; `Platform.apple()` 1 or 2
+runtime objects (`Platform.os()` `MACOS`, `Platform.current()` `MACOS_ARM64`; `Platform.apple()` 1 or 2
 tells iOS from the simulator). The Mach-O carries the platform in
 `LC_BUILD_VERSION` (minimum 15.0, SDK 26.0: `-D hxmc.ios-min-version`,
 `-D hxmc.ios-sdk-version`). iOS 15 is the floor because `UILaunchScreen` is
@@ -1872,7 +1874,7 @@ Device signing goes into `CodeSign.Identity`:
 ### Mac Catalyst
 
 `macos-catalyst-arm64` and `macos-catalyst-x86_64` are macOS's ABI,
-libSystem and runtime objects (`Platform.target()` `MACOS_ARM64` or `MACOS_X86_64`, `Platform.apple()`
+libSystem and runtime objects (`Platform.current()` `MACOS_ARM64` or `MACOS_X86_64`, `Platform.apple()`
 3); only the platform differs (`Abi.uikit()`). `LC_BUILD_VERSION` says
 `PLATFORM_MACCATALYST` (6) with iOS's versions, as clang's
 `-target arm64-apple-ios<v>-macabi` writes them (minimum 15.0, SDK 26.0).

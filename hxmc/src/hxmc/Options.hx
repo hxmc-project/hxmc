@@ -235,7 +235,7 @@ class Options {
 		#if eval
 		return "linux-x86_64";
 		#else
-		return switch Platform.target() {
+		return switch Platform.current() {
 			case LINUX_ARM64 | LINUX_ARM64_GLIBC: "linux-arm64";
 			case MACOS_X86_64: "macos-x86_64";
 			case MACOS_ARM64: "macos-arm64";

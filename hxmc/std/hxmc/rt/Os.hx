@@ -19,10 +19,10 @@ import hxmc.unsafe.*;
 @:hxmc.native
 class Os {
 	static inline function windows():Bool
-		return Platform.os() == 2;
+		return Platform.is(WINDOWS);
 
 	static inline function mac():Bool
-		return Platform.os() == 1;
+		return Platform.is(MACOS);
 
 	// ---- the environment
 
@@ -108,11 +108,11 @@ class Os {
 
 	// the processors online (Linux and macOS; elsewhere 1)
 	@:hxmc.kernel public static function cpus():Int
-		return Platform.os() == 0 ? C.sysconf(84).toInt() : mac() ? C.sysconf(58).toInt() : 1; // _SC_NPROCESSORS_ONLN
+		return Platform.is(LINUX) ? C.sysconf(84).toInt() : mac() ? C.sysconf(58).toInt() : 1; // _SC_NPROCESSORS_ONLN
 
 	// the physical memory in bytes, 0 when unknown (Linux but Android: _SC_PHYS_PAGES)
 	@:hxmc.unsafe public static function physicalBytes():I64 {
-		if (Platform.os() != 0 || Platform.isAndroid()) return 0;
+		if (!Platform.is(LINUX) || Platform.isAndroid()) return 0;
 		var pages = C.sysconf(85); // _SC_PHYS_PAGES
 		return pages > 0 ? pages * (pageSize() : I64) : 0;
 	}
@@ -216,7 +216,7 @@ class Os {
 	// apport), so the runtime's reservations are left out but for what it
 	// uses of them (docs/hxmc.md, "Core dumps")
 	@:hxmc.unsafe public static function coreDump(p:Ptr, bytes:I64, on:Bool) {
-		if (Platform.os() == 0) {
+		if (Platform.is(LINUX)) {
 			var mask:I64 = (pageSize() : I64) - 1;
 			var lo = p.toI64(), hi = lo + bytes;
 			if (on) {
@@ -245,7 +245,7 @@ class Os {
 	// 1 MB, top) is the stack's (the C library's guard is below it, its
 	// thread record and TLS above); its bounds Faults.dumpStacks's
 	@:hxmc.unsafe public static function threadStackCoreDump(bytes:I64) {
-		if (Platform.os() == 0) {
+		if (Platform.is(LINUX)) {
 			var top = Mem.stack(16);
 			var lo = top.addL(((1 << 20) : I64) - bytes);
 			stackCoreDump(lo, top.diff(lo), true);
@@ -260,10 +260,10 @@ class Os {
 	// pages of one process together wait for each other in the kernel (8
 	// threads: 2.6 GB in 0.93 s, against 0.28 s for one)
 	@:hxmc.unsafe public static function populate(p:Ptr, bytes:I64)
-		if (Platform.os() == 0) C.madvise(p, bytes, 23);
+		if (Platform.is(LINUX)) C.madvise(p, bytes, 23);
 
 	@:hxmc.unsafe public static function hugePages(p:Ptr, bytes:I64)
-		if (Platform.os() == 0) C.madvise(p, bytes, L.MADV_HUGEPAGE);
+		if (Platform.is(LINUX)) C.madvise(p, bytes, L.MADV_HUGEPAGE);
 
 	// ---- mutexes and conditions, in memory that never moves (malloc'ed or
 	// static): MUTEX_BYTES and COND_BYTES each

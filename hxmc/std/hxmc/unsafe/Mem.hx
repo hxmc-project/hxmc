@@ -32,7 +32,7 @@ extern class Mem {
 	static function typeIndexOf(c:Class<Dynamic>):Int;
 	// the target: os() 0 Linux, 1 macOS, 2 Windows, 3 WASI (WebAssembly); arm() true on arm64
 	@:deprecated("Use hxmc.Platform.os()") static function os():Int;
-	@:deprecated("Use hxmc.Platform.arm()") static function arm():Bool;
+	@:deprecated("Use hxmc.Platform.is(ARM64)") static function arm():Bool;
 	// the architecture as a number, hxmc.PlatformArch's: 0 x86-64, 1 arm64,
 	// 2 wasm32 (Platform.arch(), the same, opaque)
 	static function arch():Int;
@@ -40,9 +40,9 @@ extern class Mem {
 	// 0 linux-x86_64, 1 linux-arm64, 2 macos-x86_64, 3 macos-arm64,
 	// 4 windows-x86_64, 5 windows-arm64, 6 wasm32-wasi, 7 linux-x86_64 and
 	// 8 linux-arm64 with glibc (-D hxmc.libc=glibc), 9 android-x86_64, 10
-	// android-arm64. Platform.target() is the same, opaque: no order, so no
+	// android-arm64. Platform.current() is the same, opaque: no order, so no
 	// range of numbers that a new target falls into (Platform.isAndroid())
-	@:deprecated("Use hxmc.Platform.target()") static function target():Int;
+	@:deprecated("Use hxmc.Platform.current()") static function target():Int;
 	// 1 in a program that loads code for the Mir interpreter (a compiler with
 	// Mir macros and --run: it has hxmc.interp.MirMacros, for a native target;
 	// docs/hxmc.md, "Macros on the Mir interpreter"), else 0; a constant, as

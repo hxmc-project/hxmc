@@ -22,8 +22,8 @@ class BlockingCalls {
 	static function pipe():Array<I64> {
 		var a = Arena.create();
 		var p = a.alloc(16);
-		var ok = Mem.os() == 2 ? Win32.CreatePipe(p, p.add(8), Ptr.nil(), 0) != 0 : Posix.pipe(p) == 0;
-		var r = Mem.os() == 2 ? [Mem.getI64(p, 0), Mem.getI64(p, 8)] : [(Mem.getI32(p, 0) : I64), (Mem.getI32(p, 4) : I64)];
+		var ok = hxmc.Platform.is(WINDOWS) ? Win32.CreatePipe(p, p.add(8), Ptr.nil(), 0) != 0 : Posix.pipe(p) == 0;
+		var r = hxmc.Platform.is(WINDOWS) ? [Mem.getI64(p, 0), Mem.getI64(p, 8)] : [(Mem.getI32(p, 0) : I64), (Mem.getI32(p, 4) : I64)];
 		a.dispose();
 		if (!ok) throw "pipe";
 		return r;
@@ -32,13 +32,13 @@ class BlockingCalls {
 	static function put(w:I64, v:Int) {
 		var buf = IoBuffer.alloc(8);
 		buf.set(0, v);
-		if (Mem.os() == 2) Io.WriteFile(Ptr.ofI64(w), buf.ptr, 1, buf.ptr.add(4), Ptr.nil()) else Posix.write(w.toInt(), buf.ptr, 1);
+		if (hxmc.Platform.is(WINDOWS)) Io.WriteFile(Ptr.ofI64(w), buf.ptr, 1, buf.ptr.add(4), Ptr.nil()) else Posix.write(w.toInt(), buf.ptr, 1);
 		buf.free();
 	}
 
 	// a read in a call declared @:hxmc.blocking
 	static function readMarked(r:I64, buf:IoBuffer):Int {
-		if (Mem.os() == 2) {
+		if (hxmc.Platform.is(WINDOWS)) {
 			var ok = Io.ReadFile(Ptr.ofI64(r), buf.ptr, 1, buf.ptr.add(4), Ptr.nil());
 			return ok != 0 ? buf.getInt32(4) : -1;
 		}
@@ -48,7 +48,7 @@ class BlockingCalls {
 	// the same in a fast call, in a safe region entered by hand
 	@:hxmc.unsafe static function readByHand(r:I64, p:Ptr):Int {
 		var region = Blocking.enter();
-		var n = Mem.os() == 2 ? readWin(r, p) : Posix.read(r.toInt(), p, 1).toInt();
+		var n = hxmc.Platform.is(WINDOWS) ? readWin(r, p) : Posix.read(r.toInt(), p, 1).toInt();
 		Blocking.leave(region);
 		return n;
 	}

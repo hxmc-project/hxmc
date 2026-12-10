@@ -22,7 +22,7 @@ class Start {
 
 	@:hxmc.export("rt_init") @:hxmc.unsafe static function init(ng:Int, ac:Int, av:Ptr):Void {
 		#if (!hxmc.os || hxmc.os == "windows")
-		if (Platform.os() == 2) {
+		if (Platform.is(WINDOWS)) {
 			WinRt.init();
 			// the arguments as UTF-8, from the UTF-16 command line (OCaml's
 			// runtime on Windows does the same; main's argv is in the ANSI code
@@ -76,7 +76,7 @@ class Start {
 		Faults.init(); // (null accesses throw)
 		// (Linux: the profile of an instrumented program, written at exit)
 		#if (hxmc.llvm_pgo == "gen")
-		if (Platform.os() == 0 && !Platform.isAndroid()) Pgo.init();
+		if (Platform.is(LINUX) && !Platform.isAndroid()) Pgo.init();
 		#end
 	}
 
@@ -97,7 +97,7 @@ class Start {
 
 	@:hxmc.unsafe(gc) @:hxmc.export("rt_run_main") static function runMain(body:Ptr):Void {
 		var bytes:I64 = (Os.envInt("RT_STACK_MB", Mem.sym("hxmc_stack_flags").toI64().toInt() & 4 != 0 ? 0 : 1024) : I64) << 20;
-		if (Platform.os() == 2) {
+		if (Platform.is(WINDOWS)) {
 			var fiber = Ptr.nil();
 			if (!(bytes == 0)) {
 				mainBody = body;
@@ -217,7 +217,7 @@ class Start {
 		}
 		// the C library's longjmp without the signal mask (as the try's setjmp:
 		// Abi.setjmp); MinGW's setjmp and longjmp without SEH unwinding
-		if (Platform.target() == PlatformTarget.WINDOWS_ARM64) J.__mingw_longjmp(h, 1) else if (Platform.os() == 2) J.longjmp(h, 1) else J._longjmp(h, 1);
+		if (Platform.is(WINDOWS_ARM64)) J.__mingw_longjmp(h, 1) else if (Platform.is(WINDOWS)) J.longjmp(h, 1) else J._longjmp(h, 1);
 	}
 }
 

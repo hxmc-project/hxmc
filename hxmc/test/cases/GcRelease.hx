@@ -41,7 +41,7 @@ class GcRelease {
 
 	// the process's memory as its system counts it, in bytes; -1 not measured
 	@:hxmc.unsafe(gc) static function used():Float {
-		if (Platform.os() == Platform.MACOS) {
+		if (Platform.is(MACOS)) {
 			// (rusage_info_v2: phys_footprint after the uuid and seven counters)
 			var buf = IoBuffer.alloc(256);
 			var ok = Usage.proc_pid_rusage(Usage.getpid(), 2, buf.ptr) == 0;
@@ -49,7 +49,7 @@ class GcRelease {
 			buf.free();
 			return f;
 		}
-		if (Platform.os() == Platform.LINUX) {
+		if (Platform.is(LINUX)) {
 			var statm = sys.io.File.getContent("/proc/self/statm").split(" ");
 			return Std.parseFloat(statm[1]) * 4096;
 		}

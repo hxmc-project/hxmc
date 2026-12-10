@@ -12,8 +12,8 @@ import hxmc.unsafe.*;
 
 class LinuxVarargs {
 	static function main() {
-		var SYS_getpid = Mem.arm() ? 172 : 39;
-		var SYS_close = Mem.arm() ? 57 : 3;
+		var SYS_getpid = hxmc.Platform.is(ARM64) ? 172 : 39;
+		var SYS_close = hxmc.Platform.is(ARM64) ? 57 : 3;
 		var pid = Proc.getpid();
 		trace(Posix.syscall(SYS_getpid, 0, 0).toInt() == pid);
 		trace(Linux.syscall(SYS_getpid, 0, 0, 0, 0, 0, 0).toInt() == pid);

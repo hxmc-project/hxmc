@@ -57,8 +57,8 @@ class UnwindTables {
 			var n = Ind.backtrace(f, buf, MAX);
 			return n == 0 ? -1 : n;
 		}
-		if (Mem.os() == 2) return Kernel32.RtlCaptureStackBackTrace(0, MAX - 1, buf, Ptr.nil()) & 0xffff; // (a USHORT)
-		if (Mem.os() == 1) {
+		if (Platform.is(WINDOWS)) return Kernel32.RtlCaptureStackBackTrace(0, MAX - 1, buf, Ptr.nil()) & 0xffff; // (a USHORT)
+		if (Platform.is(MACOS)) {
 			count = 0;
 			LibUnwind._Unwind_Backtrace(Callback.addr(step), Ptr.nil());
 			return count;

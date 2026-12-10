@@ -33,5 +33,5 @@ class JavaException extends haxe.Exception {
 	// whether there is JNI on this target (Linux, Android, macOS); the
 	// std's Java operations throw elsewhere (a test Lower folds)
 	static inline function available():Bool
-		return Platform.os() == 0 || Platform.os() == 1;
+		return Platform.is(LINUX) || Platform.is(MACOS);
 }
