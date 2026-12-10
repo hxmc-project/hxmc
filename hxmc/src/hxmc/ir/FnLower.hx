@@ -563,7 +563,7 @@ class FnLower {
 	// the intrinsics of hxmc.unsafe (MirBuild.intrinsic): no GC point but the
 	// allocations; these are pure (they read no memory)
 	public static var PURE_INTRINSICS = [
-		for (n in ["addr", "obj", "sym", "cstr", "abi", "os", "arm", "target", "platform", "mirHost", "compact", "ult", "spanUlt", "zext", "udiv", "urem", "stack", "structSlot", "f64Bits", "bitsF64", "f32Bits", "bitsF32", "words", "tagInt", "tagFloat", "tagBool"])
+		for (n in ["addr", "obj", "sym", "cstr", "abi", "os", "arm", "arch", "target", "platform", "mirHost", "compact", "ult", "spanUlt", "zext", "udiv", "urem", "stack", "structSlot", "f64Bits", "bitsF64", "f32Bits", "bitsF32", "words", "tagInt", "tagFloat", "tagBool"])
 			"hxmc_unsafe_Mem_" + n => true
 	];
 
@@ -1635,6 +1635,24 @@ class FnLower {
 			for (c in sw.switchCases)
 				for (p in c.casePatterns)
 					if (!strip(p).eexpr.match(TConst(TInt(_) | TBool(_)))) allInt = false;
+		// (a switch on the target, Platform.current(): only the case it takes,
+		// as an `if` on it, Lower.targetConst)
+		var k = allInt ? Lower.targetConst(subj) : null;
+		if (k != null) {
+			var taken = sw.switchDefault;
+			for (c in sw.switchCases)
+				for (p in c.casePatterns)
+					if (taken == sw.switchDefault && switch strip(p).eexpr {
+						case TConst(TInt(i)): i == k;
+						case TConst(TBool(b)): (b ? 1 : 0) == k;
+						case _: false;
+					})
+						taken = c.caseExpr;
+			if (taken != null)
+				for (s in branch(taken, target))
+					out.push(s);
+			return;
+		}
 		var def = sw.switchDefault != null ? branch(sw.switchDefault, target) : vector();
 		if (allInt) {
 			var cases = new Vector<IrCase>(sw.switchCases.length);
@@ -3034,8 +3052,12 @@ class FnLower {
 					name = n != null ? n : cf.cfName;
 				}
 				if (name == "hxmc_Platform_atLeast") return available(cargs, e, rt);
-				// (hxmc.Platform: the target's constants, Mem's intrinsics under their own names)
-				if (StringTools.startsWith(name, "hxmc_Platform_")) name = "hxmc_unsafe_Mem_" + (cf.cfName == "apple" ? "platform" : cf.cfName);
+				// (hxmc.Platform: the target's constants, Mem's intrinsics; current() is Mem.target, apple() Mem.platform)
+				if (StringTools.startsWith(name, "hxmc_Platform_")) name = "hxmc_unsafe_Mem_" + switch cf.cfName {
+					case "current": "target";
+					case "apple": "platform";
+					case n: n;
+				};
 				if (StringTools.startsWith(name, SIMD_PREFIX)) return simdCall(name, s, cargs, e);
 				var intrinsic = intrinsicStatic(name, cargs, e);
 				if (intrinsic != null) return intrinsic;

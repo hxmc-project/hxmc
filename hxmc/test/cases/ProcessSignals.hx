@@ -16,7 +16,7 @@ import hxmc.unsafe.Ptr;
 class ProcessSignals {
 	static function main() {
 		var win = Sys.systemName() == "Windows";
-		if (Mem.os() <= 1) Posix.signal(NativeSys.SIGINT, Ptr.nil()); // SIG_DFL (Linux, macOS)
+		if (hxmc.Platform.is(LINUX) || hxmc.Platform.is(MACOS)) Posix.signal(NativeSys.SIGINT, Ptr.nil()); // SIG_DFL (Linux, macOS)
 		var loop = "echo ready; while :; do sleep 0.05; done";
 		var c = start(win, loop);
 		Sys.println("SIGTERM untrapped: " + NativeSys.processSignal(c.pid, NativeSys.SIGTERM) + " " + finish(c));

@@ -15,10 +15,10 @@ import hxmc.unsafe.*;
 class LinuxSyscall {
 	static function main() {
 		// (the numbers of the older calls differ per architecture)
-		var SYS_write = Mem.arm() ? 64 : 1;
-		var SYS_getpid = Mem.arm() ? 172 : 39;
-		var SYS_getppid = Mem.arm() ? 173 : 110;
-		var SYS_close = Mem.arm() ? 57 : 3;
+		var SYS_write = hxmc.Platform.is(ARM64) ? 64 : 1;
+		var SYS_getpid = hxmc.Platform.is(ARM64) ? 172 : 39;
+		var SYS_getppid = hxmc.Platform.is(ARM64) ? 173 : 110;
+		var SYS_close = hxmc.Platform.is(ARM64) ? 57 : 3;
 		var pid = Linux.syscall(SYS_getpid, 0, 0, 0, 0, 0, 0);
 		trace(pid.toInt() == Proc.getpid(), pid.toInt() > 0);
 		trace(Linux.syscall(SYS_getppid, 0, 0, 0, 0, 0, 0).toInt() == Proc.getppid());

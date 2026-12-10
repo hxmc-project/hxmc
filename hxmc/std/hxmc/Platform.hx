@@ -1,34 +1,51 @@
 package hxmc;
 
 // The target a program is compiled for, as constants the compiler folds:
-// `if (Platform.os() == Platform.WINDOWS)` keeps one branch, so code for
-// another system is neither compiled nor linked (a comparison folds, and &&
-// or || of one first: `Platform.target() >= 9 && x` is false elsewhere, x not
-// even reached). The typer still types both branches, and loads what they
+// `if (Platform.is(WINDOWS))` keeps one branch, so code for another system
+// is neither compiled nor linked (a comparison folds, and && or || of one
+// first: `Platform.isAndroid() && x` is false elsewhere, x not even reached;
+// and a switch on os(), arch() or current() keeps one case). The typer still types both branches, and loads what they
 // name: code that must not be typed for another system goes behind #if on
 // hxmc.os, defined when the build names its target (docs/hxmc.md,
 // "Reachability"). Plain values, safe anywhere: GC code, kernels. hxmc.unsafe's
-// Mem.os, arm, target and platform are their former names (deprecated).
+// Mem.os, arm, target and platform are their former forms (deprecated).
 // (a class of extern functions, not an extern class: Eval runs no macro
 // of an extern class, and Haxe makes a class with a macro no extern in the
 // macro context, upstream issue #2015)
 class Platform {
-	public static inline var LINUX = 0;
-	public static inline var MACOS = 1;
-	public static inline var WINDOWS = 2;
-	public static inline var WASI = 3;
+	// the system: LINUX, MACOS, WINDOWS or WASI (WebAssembly); Android is
+	// LINUX (isAndroid())
+	public extern static function os():PlatformOs;
 
-	// LINUX, MACOS, WINDOWS or WASI (WebAssembly); Android is LINUX (target() >= 9)
-	public extern static function os():Int;
+	// the architecture: X64, ARM64 or WASM32
+	public extern static function arch():PlatformArch;
 
-	// arm64
-	public extern static function arm():Bool;
+	// the target, one of PlatformTarget's
+	public extern static function current():PlatformTarget;
 
-	// the target as one number: 0 linux-x86_64, 1 linux-arm64, 2
-	// macos-x86_64, 3 macos-arm64, 4 windows-x86_64, 5 windows-arm64, 6
-	// wasm32-wasi, 7 linux-x86_64 and 8 linux-arm64 with glibc
-	// (-D hxmc.libc=glibc), 9 android-x86_64, 10 android-arm64
-	public extern static function target():Int;
+	// whether the program is compiled for this system, architecture or
+	// target: `Platform.is(WINDOWS)`, `Platform.is(ARM64)`,
+	// `Platform.is(ANDROID_ARM64)`
+	public extern static overload inline function is(v:PlatformOs):Bool
+		return os() == v;
+
+	public extern static overload inline function is(v:PlatformArch):Bool
+		return arch() == v;
+
+	public extern static overload inline function is(v:PlatformTarget):Bool
+		return current() == v;
+
+	// android-x86_64 and android-arm64 (Bionic; os() is LINUX)
+	public static inline function isAndroid():Bool
+		return is(ANDROID_X86_64) || is(ANDROID_ARM64);
+
+	// Linux with the system's glibc, linked dynamically (-D hxmc.libc=glibc)
+	public static inline function isGlibc():Bool
+		return is(LINUX_X86_64_GLIBC) || is(LINUX_ARM64_GLIBC);
+
+	// Linux's default: a static executable with musl's members
+	public static inline function isMusl():Bool
+		return is(LINUX_X86_64) || is(LINUX_ARM64);
 
 	// the Apple platform where os() is MACOS: 0 macOS, 1 iOS, 2 the iOS
 	// simulator, 3 Mac Catalyst (target() is macOS's)
@@ -49,4 +66,36 @@ class Platform {
 
 	// (supports: the versions of macOS, iOS and Mac Catalyst it needs)
 	private extern static function atLeast(macos:Int, ios:Int, maccatalyst:Int):Bool;
+}
+
+// The values of Platform.os(), arch() and current() (the compiler's:
+// Abi.osCode, Abi.archCode, MirBuild.targetCode). Opaque: no conversion to
+// Int and no order, so a test names what it means (Platform.is(), a switch,
+// or a predicate of Platform) and a new value matches none of the old tests
+// by accident. (Not hxmc.Target: the compiler has a class of that name.)
+enum abstract PlatformOs(Int) {
+	var LINUX = 0;
+	var MACOS = 1;
+	var WINDOWS = 2;
+	var WASI = 3;
+}
+
+enum abstract PlatformArch(Int) {
+	var X64 = 0;
+	var ARM64 = 1;
+	var WASM32 = 2;
+}
+
+enum abstract PlatformTarget(Int) {
+	var LINUX_X86_64 = 0;
+	var LINUX_ARM64 = 1;
+	var MACOS_X86_64 = 2;
+	var MACOS_ARM64 = 3;
+	var WINDOWS_X86_64 = 4;
+	var WINDOWS_ARM64 = 5;
+	var WASM32_WASI = 6;
+	var LINUX_X86_64_GLIBC = 7;
+	var LINUX_ARM64_GLIBC = 8;
+	var ANDROID_X86_64 = 9;
+	var ANDROID_ARM64 = 10;
 }

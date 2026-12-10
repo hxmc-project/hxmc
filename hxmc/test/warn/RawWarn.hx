@@ -47,6 +47,6 @@ class RawWarn {
 	static function main() {
 		var p = LibC.malloc(8);
 		LibC.free(p);
-		trace(peek("x") + scratch(4) + units("abc") + LibC.rand() * 0 + (hxmc.Platform.os() >= 0 ? 1 : 0));
+		trace(peek("x") + scratch(4) + units("abc") + LibC.rand() * 0 + (hxmc.Platform.is(hxmc.Platform.current()) ? 1 : 0));
 	}
 }

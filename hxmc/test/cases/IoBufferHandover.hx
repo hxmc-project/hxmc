@@ -44,7 +44,7 @@ class IoBufferHandover {
 	}
 
 	static function main() {
-		var threads = Mem.os() != 3;
+		var threads = !hxmc.Platform.is(WASI);
 		var out = new Deque<IoBuffer>();
 		var backs = [for (w in 0...WORKERS) new Deque<IoBuffer>()];
 		var done = new Lock();

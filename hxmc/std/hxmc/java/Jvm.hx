@@ -45,8 +45,8 @@ class Jvm {
 		if (cp != null && !Lambda.exists(opts, o -> StringTools.startsWith(o, "-Djava.class.path="))) opts.push("-Djava.class.path=" + cp);
 		var path = lib != null ? lib : libjvm();
 		if (path == null) throw new JavaException("java.lang.UnsatisfiedLinkError", "no libjvm: set JAVA_HOME (or HXMC_LIBJVM)", "", null);
-		// (Linux's static mode loads no library: Platform.target() 0 and 1)
-		var err = Platform.target() <= 1 ? "Linux's static mode loads no library: build with -D hxmc.libc=glibc" : @:privateAccess hxmc.rt.JniKind.create(path, opts);
+		// (Linux's static mode loads no library: Platform.isMusl())
+		var err = Platform.isMusl() ? "Linux's static mode loads no library: build with -D hxmc.libc=glibc" : @:privateAccess hxmc.rt.JniKind.create(path, opts);
 		if (err != null) throw new JavaException("java.lang.UnsatisfiedLinkError", err, "", null);
 	}
 
@@ -57,20 +57,20 @@ class Jvm {
 	public static function libjvm():Null<String> {
 		var given = Sys.getEnv("HXMC_LIBJVM");
 		if (given != null && given != "") return given;
-		var ext = Platform.os() == 1 ? "dylib" : "so";
-		var arch = Platform.arm() ? "aarch64" : "amd64";
+		var ext = Platform.is(MACOS) ? "dylib" : "so";
+		var arch = Platform.is(ARM64) ? "aarch64" : "amd64";
 		var homes = [];
 		for (v in ["JAVA_HOME", "JDK_HOME"]) {
 			var h = Sys.getEnv(v);
 			if (h != null && h != "") homes.push(h);
 		}
-		if (Platform.os() == 0) homes.push("/usr/lib/jvm/default-java");
+		if (Platform.is(LINUX)) homes.push("/usr/lib/jvm/default-java");
 		for (h in homes)
 			for (sub in ["lib/server", "jre/lib/server", 'jre/lib/$arch/server', "lib/client"]) {
 				var p = '$h/$sub/libjvm.$ext';
 				if (sys.FileSystem.exists(p)) return p;
 			}
-		return Platform.os() == 1 ? null : "libjvm.so";
+		return Platform.is(MACOS) ? null : "libjvm.so";
 	}
 
 	// JNI_OnLoad's JVM (no Haxe code has run: the runtime starts here, its

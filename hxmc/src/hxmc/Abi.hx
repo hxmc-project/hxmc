@@ -169,7 +169,7 @@ class Abi {
 		return interp != null || android || output == SharedLibrary;
 
 	// Android: Linux's kernel and ELF with Bionic as the C library, a shared
-	// library NativeActivity loads (Platform.os() is Linux's; Platform.target() 9 and 10)
+	// library NativeActivity loads (Platform.os() is Linux's; Platform.isAndroid())
 	function setAndroid() {
 		android = true;
 		libc = "bionic";
@@ -183,7 +183,7 @@ class Abi {
 
 	// iOS (ios-arm64, ios-sim-arm64): Darwin's kernel and libSystem, the
 	// layouts and runtime objects of macos-arm64 (Platform.os() 1, Platform.target()
-	// 3), Mach-O with the iOS or the simulator's platform in its build
+	// MACOS_ARM64), Mach-O with the iOS or the simulator's platform in its build
 	// version (LinkMachO; a packager writes the app bundle around it,
 	// docs/using.md); Platform.apple() 1 or 2
 	function setIos(simulator:Bool) {
@@ -208,9 +208,13 @@ class Abi {
 	public function uikit():Bool
 		return ios() || platform == "maccatalyst";
 
-	// Platform.os(): 0 Linux, 1 macOS, 2 Windows, 3 WASI
+	// Platform.os(): 0 LINUX, 1 MACOS, 2 WINDOWS, 3 WASI (PlatformOs)
 	public function osCode():Int
 		return os == "linux" ? 0 : os == "macos" ? 1 : os == "windows" ? 2 : 3;
+
+	// Platform.arch(): 0 x86-64, 1 arm64, 2 wasm32
+	public function archCode():Int
+		return wasm ? 2 : arm ? 1 : 0;
 
 	// Platform.apple(): 0 the system's own (macOS where Platform.os() is 1), 1 iOS, 2 the iOS simulator, 3 Mac Catalyst
 	public function platformCode():Int

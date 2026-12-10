@@ -9,13 +9,14 @@
 // frame-pointer chain gives (FrameChain), in order, up to main's frame.
 // Where there is no such unwinder (static musl, WebAssembly) the checks
 // are skipped (the output is the same).
+import hxmc.Platform;
 import hxmc.unsafe.Callback;
 import hxmc.unsafe.LibC;
 import hxmc.unsafe.Mem;
 import hxmc.unsafe.Posix;
 import hxmc.unsafe.Ptr;
 
-// (each used only on its system: the other targets fold its calls away, Mem.target)
+// (each used only on its system: the other targets fold its calls away, Platform)
 @:hxmc.c extern class Ind {
 	@:hxmc.indirect static function backtrace(f:Ptr, buf:Ptr, size:Int):Int;
 }
@@ -48,7 +49,7 @@ class UnwindTables {
 	// the system unwinder's return addresses from here (count of them in
 	// buf), or -1 where there is none
 	static function unwind():Int {
-		if (Mem.target() >= 7) {
+		if (Platform.isGlibc() || Platform.isAndroid()) {
 			// (glibc's backtrace, looked up: the static musl mode has none; no
 			// frame at all when libgcc_s, its unwinder, is missing: a cross C
 			// library under qemu)
@@ -56,8 +57,8 @@ class UnwindTables {
 			var n = Ind.backtrace(f, buf, MAX);
 			return n == 0 ? -1 : n;
 		}
-		if (Mem.os() == 2) return Kernel32.RtlCaptureStackBackTrace(0, MAX - 1, buf, Ptr.nil()) & 0xffff; // (a USHORT)
-		if (Mem.os() == 1) {
+		if (Platform.is(WINDOWS)) return Kernel32.RtlCaptureStackBackTrace(0, MAX - 1, buf, Ptr.nil()) & 0xffff; // (a USHORT)
+		if (Platform.is(MACOS)) {
 			count = 0;
 			LibUnwind._Unwind_Backtrace(Callback.addr(step), Ptr.nil());
 			return count;

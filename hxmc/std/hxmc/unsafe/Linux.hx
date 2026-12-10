@@ -23,7 +23,7 @@ import hxmc.I64;
 class Linux {
 	// the numbers of the system calls added since Linux 5.1, the same on
 	// every architecture (asm-generic/unistd.h); older ones differ per
-	// architecture (Platform.arm())
+	// architecture (Platform.is(ARM64))
 	public static inline var SYS_io_uring_setup = 425;
 	public static inline var SYS_io_uring_enter = 426;
 	public static inline var SYS_io_uring_register = 427;
@@ -41,7 +41,7 @@ class Linux {
 
 	// the calling thread's errno (kept across the safe region's end)
 	public static inline function errno():Int
-		return Mem.getI32(Platform.target() >= 9 ? Posix.__errno() : Posix.__errno_location(), 0);
+		return Mem.getI32(Platform.isAndroid() ? Posix.__errno() : Posix.__errno_location(), 0);
 }
 
 @:hxmc.c private extern class LinuxC {

@@ -235,12 +235,12 @@ class Options {
 		#if eval
 		return "linux-x86_64";
 		#else
-		return switch Platform.target() {
-			case 1 | 8: "linux-arm64";
-			case 2: "macos-x86_64";
-			case 3: "macos-arm64";
-			case 4: "windows-x86_64";
-			case 5: "windows-arm64";
+		return switch Platform.current() {
+			case LINUX_ARM64 | LINUX_ARM64_GLIBC: "linux-arm64";
+			case MACOS_X86_64: "macos-x86_64";
+			case MACOS_ARM64: "macos-arm64";
+			case WINDOWS_X86_64: "windows-x86_64";
+			case WINDOWS_ARM64: "windows-arm64";
 			case _: "linux-x86_64";
 		}
 		#end
