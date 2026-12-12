@@ -7,6 +7,8 @@ class OutFile {
 	public final items:Array<Item> = [];
 	// bindings from other files it uses, mapped to their file
 	public final needs = new Map<Sym, Int>();
+	// module-level variables of other files it reaches through `$hx.scope` (Generator.scoped)
+	public final scoped = new Map<Sym, Bool>();
 	public final inits:Array<Fn> = [];
 	public var file:Null<String>;
 	// modules: its output path, and the files it imports in order

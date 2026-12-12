@@ -14,6 +14,8 @@ interface Resolve {
 	function type(t:ModuleType, p:Pos):Ex;
 	function typeByPath(pack:Array<String>, name:String, p:Pos):Ex;
 	function moduleField(m:ModuleDef, f:TClassField, p:Pos):Ex;
+	// code assigns a module-level variable (Generator.scoped)
+	function moduleFieldWrite(m:ModuleDef, f:TClassField):Void;
 	function rt(name:String):Ex;
 	// the key of an enum value's index (`$hx.index`)
 	function index():Ex;
@@ -944,6 +946,11 @@ class Lower {
 
 	// the target of an assignment or `++`; an `iterator` field is written by name, not through the helper
 	function target(e:TExpr):Ex {
+		switch e.eexpr {
+			case TField(_, FStatic(c = {clPath: {pack: [], name: ""}}, f)) if (!hasClassFlag(c, CExtern)): r.moduleFieldWrite(c.clModule, f);
+			case TField(_, FStatic({clKind: KModuleFields(m)}, f)): r.moduleFieldWrite(m, f);
+			case _:
+		}
 		return switch e.eexpr {
 			case TField(x, f = FInstance(_) | FAnon(_) | FDynamic(_)) if (Genjs.isIteratorFieldAccess(f)): field(expr(x), fieldName(f), nsOf(f), e.epos);
 			// a `readonly` field written outside its own constructor

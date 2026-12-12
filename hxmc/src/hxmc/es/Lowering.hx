@@ -11,6 +11,7 @@ enum Use {
 	UPath(path:String, file:Int);
 	UIdent(name:String, file:Int);
 	UModuleField(m:ModuleDef, f:TClassField, file:Int);
+	UModuleFieldWrite(m:ModuleDef, f:TClassField, file:Int);
 	UFnName(fn:Fn, m:ModuleDef, f:TClassField, file:Int);
 	URt(name:String, file:Int);
 	UIndex(file:Int);
@@ -69,6 +70,8 @@ class Lowering implements Lower.Resolve {
 		uses.push(UModuleField(m, f, file));
 		return ex(ERef(RModuleField(m, f)), p);
 	}
+
+	public function moduleFieldWrite(m:ModuleDef, f:TClassField):Void uses.push(UModuleFieldWrite(m, f, file));
 
 	public function abstractValue(a:TAbstract, p:Pos):Ex {
 		uses.push(UAbstract(a, file));

@@ -24,6 +24,12 @@ abstract class Generator {
 	final externInitCode = new Map<TClass, Array<St>>();
 	final moduleFields = new Map<String, Sym>();
 	final moduleFieldOwner = new Map<String, Item>();
+	// Module-level variables that can be reassigned, with their keys. Another file cannot share such a binding: bundled
+	// split files get copies of their bindings and an ES module cannot assign an import. So a file that needs one goes
+	// through a property of `$hx.scope` that its own file defines (scoped).
+	final mutableModuleFields = new Map<Sym, String>();
+	// the ones some file reaches through `$hx.scope`
+	final scopedFields = new Map<Sym, Bool>();
 	final globals = new Map<String, Sym>();
 	final rtUsed = new Map<String, Bool>();
 	final rtFiles = new Map<Int, Bool>();
@@ -290,6 +296,7 @@ abstract class Generator {
 					var k = moduleFieldKey(m, f);
 					moduleFieldOwner.set(k, item);
 					if (!moduleFields.exists(k)) moduleFields.set(k, new Sym(SLocal, f.cfName));
+					if (reassignable(f)) mutableModuleFields.set(moduleFields.get(k), k);
 				}
 			case TEnumDecl(e) if (!hasEnumFlag(e, EnExtern)):
 				add(t, e.ePath);
@@ -386,6 +393,37 @@ abstract class Generator {
 	}
 
 	static function moduleFieldKey(m:ModuleDef, f:TClassField):String return dot(m.mPath) + "." + f.cfName;
+
+	static function reassignable(f:TClassField):Bool return switch f.cfKind {
+		case Var(v): !hasClassFieldFlag(f, CfFinal) && !v.vRead.match(AccInline) && !v.vWrite.match(AccNever | AccInline);
+		case Method(_): false;
+	}
+
+	// `file` reaches the module-level variable `s` through `$hx.scope`, unless `s` is its own
+	function scoped(file:Int, s:Sym) {
+		var k = mutableModuleFields.get(s);
+		if (k == null) return;
+		var owner = moduleFieldOwner.get(k);
+		if (owner == null || owner.file == file) return;
+		files[file].scoped.set(s, true);
+		scopedFields.set(s, true);
+	}
+
+	// how a file that reaches `s` through `$hx.scope` names it
+	function scopedName(s:Sym):String return "$hx.scope." + s.name;
+
+	// Defines the property of `$hx.scope` for the module-level variable `s`, in its own file:
+	// `Object.defineProperty($hx.scope, "x", { get: () => x, set: (v) => x = v })`
+	function scopeProperty(s:Sym, key:String, configurable:Bool):St {
+		var v = new Sym(SLocal, s.name == "v" ? "w" : "v");
+		v.type = s.type;
+		var props:Array<Prop> = [
+			{key: KName("get"), value: ex(EFn({params: [], rest: false, arrow: true, body: [st(SReturn(ex(EId(s))))]}))},
+			{key: KName("set"), value: ex(EFn({params: [v], rest: false, arrow: true, body: [st(SExpr(ex(EAssign("=", ex(EId(s)), ex(EId(v))))))]}))}
+		];
+		if (configurable) props.push({key: KName("configurable"), value: ex(EBool(true))});
+		return st(SExpr(ex(ECall(ex(EMember(ex(EId(global("Object"))), "defineProperty")), [rt("scope"), ex(EStr(key)), ex(EObject(props))]))));
+	}
 
 	public function moduleField(m:ModuleDef, f:TClassField):Sym {
 		var k = moduleFieldKey(m, f);
@@ -506,6 +544,9 @@ abstract class Generator {
 			case UModuleField(m, f, file):
 				current = file;
 				moduleField(m, f);
+			case UModuleFieldWrite(m, f, file):
+				var s = moduleFields.get(moduleFieldKey(m, f));
+				if (s != null) scoped(file, s);
 			case UFnName(fn, m, f, file):
 				current = file;
 				fn.name = moduleField(m, f);
@@ -542,6 +583,10 @@ abstract class Generator {
 				if (rtFiles.exists(split)) rtFiles.set(caller, true);
 				splitDone(split, caller);
 				for (s => from in files[split].needs) if (from < 0) files[caller].needs.set(s, from);
+				// modules: the split's code is in the caller's file, and its bindings are copies (SplitImports), so a
+				// module-level variable it reaches goes through `$hx.scope` there
+				for (s in files[split].needs.keys()) scoped(caller, s);
+				for (s in files[split].scoped.keys()) scoped(caller, s);
 			case ULocals(names, file):
 				for (n in names) {
 					localNames.set(n, true);
@@ -1222,9 +1267,13 @@ abstract class Generator {
 				body.push(exp(st(SVar(VLet, [{name: s, init: null}]))));
 				deferredStatics.push(st(SExpr(ex(EAssign("=", ex(EId(s)), v)))));
 			}
+			if (scopedFields.exists(s)) scopeInBody(body, s);
 			exposeModuleField(body, exposed, item, m, f, true);
 		}
 	}
+
+	// modules: the property of `$hx.scope` for a module-level variable that other files reach (bundled: Bundler.tail)
+	function scopeInBody(body:Array<St>, s:Sym) {}
 
 	// @:expose on a module-level field: at the module's path, as Genjs does. A variable (`late`) is exposed once it has
 	// its value.

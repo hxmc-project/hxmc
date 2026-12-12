@@ -37,7 +37,8 @@ class SplitImports {
 		for (s => from in f.needs) if (from > 0 && from != current && caller.needs.get(s) != from) {
 			var l = names.get(from);
 			if (l == null) names.set(from, l = []);
-			l.push(s);
+			// (a module-level variable through `$hx.scope`: its module is loaded, nothing is bound)
+			if (!caller.scoped.exists(s)) l.push(s);
 		}
 		// When the split runs, the entry and the calling module have already run, with all they import.
 		var before = reach([0, current]);
@@ -76,7 +77,7 @@ class SplitImports {
 		// A module with no bindings is a hole. An aliased binding is `{ A: A$1 }`.
 		function partsOf(l:Array<Int>):Array<String> return [for (i in l) {
 			var n = names.get(i);
-			if (n == null) "" else {
+			if (n == null || n.length == 0) "" else {
 				var b = [for (s in n) {
 					var a = caller.alias.get(s);
 					a == null ? s.name : s.name + ":" + sp(" ") + a;

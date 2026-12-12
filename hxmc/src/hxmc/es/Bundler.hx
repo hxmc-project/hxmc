@@ -88,6 +88,14 @@ class Bundler extends Generator {
 				}];
 				current = 0;
 			});
+			// A module-level variable that can change is not copied: other files use a property of `$hx.scope`.
+			for (f in files) {
+				f.alias.clear();
+				for (s => from in f.needs) if (from != f.id) {
+					scoped(f.id, s);
+					if (f.scoped.exists(s)) f.alias.set(s, scopedName(s));
+				}
+			}
 			newMaps();
 			var decls:Array<String> = [];
 			timed("print", () -> decls = printAll(docs));
@@ -169,7 +177,7 @@ class Bundler extends Generator {
 		var out = new StringBuf();
 		out.add(header());
 		var params:Array<Prop> = [];
-		var names = [for (s in f.needs.keys()) s];
+		var names = [for (s in f.needs.keys()) if (!f.scoped.exists(s)) s];
 		names.sort((a, b) -> Reflect.compare(a.name, b.name));
 		for (s in names) params.push({key: KName(s.name), value: ex(EId(s))});
 		out.add("export default ($hx) => {\n");
@@ -186,12 +194,15 @@ class Bundler extends Generator {
 
 	function tail(file:OutFile, exported:Map<Sym, Bool>):String {
 		var body = printer(file);
-		if (exported.iterator().hasNext()) {
-			var syms = [for (s in exported.keys()) s];
+		var syms = [for (s in exported.keys()) if (!scopedFields.exists(s)) s];
+		if (syms.length > 0) {
 			syms.sort((a, b) -> Reflect.compare(a.name, b.name));
 			body.statement(st(SExpr(ex(ECall(ex(EMember(ex(EId(global("Object"))), "assign")),
 				[rt("scope"), ex(EObject([for (s in syms) ({key: KName(s.name), value: ex(EId(s))} : Prop)]))])))));
 		}
+		var live = [for (s in exported.keys()) if (scopedFields.exists(s)) s];
+		live.sort((a, b) -> Reflect.compare(a.name, b.name));
+		for (s in live) body.statement(scopeProperty(s, s.name, false));
 		if (file.id == 0) body.statements(mainCode);
 		return body.toString();
 	}

@@ -207,7 +207,7 @@ class ModuleWriter extends Generator {
 	// the program's files f imports, in run order
 	function fileImports(b:StringBuf, f:OutFile, path:String) {
 		for (d in f.deps) {
-			var syms = [for (s => from in f.needs) if (from == d || (barrelMembers.exists(d) && barrelOf.get(from) == d)) s];
+			var syms = [for (s => from in f.needs) if ((from == d || (barrelMembers.exists(d) && barrelOf.get(from) == d)) && !f.scoped.exists(s)) s];
 			syms.sort((a, b) -> Reflect.compare(a.name, b.name));
 			var names = [for (s in syms) f.alias.exists(s) ? s.name + " as " + f.alias.get(s) : s.name];
 			var target = Printer.quote(rel(path, this.files[d].path));
@@ -275,6 +275,9 @@ class ModuleWriter extends Generator {
 	}
 
 	// ------------------------------------------------------------------ layout hooks
+
+	// (configurable: a hot reload runs the module again)
+	override function scopeInBody(body:Array<St>, s:Sym) body.push(scopeProperty(s, mutableModuleFields.get(s), true));
 
 	// A split's call site loads the modules its code needs.
 	override function preparePrinter(p:Printer, f:OutFile, part:Bool) p.splitImport = id -> splitImports.splitImport(f.id, id);
@@ -421,6 +424,13 @@ class ModuleWriter extends Generator {
 		if (dir != "") sys.FileSystem.createDirectory(dir);
 		var docs = assemble();
 		aliases();
+		// a module-level variable of another module that a file assigns, or that a split's code uses, goes through
+		// `$hx.scope` there (Generator.scoped)
+		for (f in this.files) for (s in f.scoped.keys()) {
+			f.alias.set(s, "$hx.scope[" + Printer.quote(mutableModuleFields.get(s)) + "]");
+			rtFiles.set(f.id, true);
+			rtUsed.set("scope", true);
+		}
 		newMaps();
 		writeOutput(dir, printAll(docs));
 	}

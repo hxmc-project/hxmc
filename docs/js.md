@@ -93,6 +93,14 @@ the types that `__init__` modifies, so it runs before their code
 (`hxmc/src/hxmc/es/Splits.hx`). A type's statics and `__init__` run when its
 file loads.
 
+A split file gets the classes and functions it needs from other files when it
+loads. A module-level `var` can change later, so a file that uses one from
+another file reads and writes it through a property of `$hx.scope` instead
+(`$hx.scope.x`), which the variable's own file defines. Modules mode does the
+same (`$hx.scope["pack.Module.x"]`) where a module assigns another module's
+variable, or a split's code uses one, since an ES module cannot assign an
+import and a split's code gets copies of what it imports.
+
 The main file is `"use strict";` and one block, so nothing in it is global. It
 loads as a classic script or a module (only a module with `@:js.import`).
 Split files are ES modules, so the main file needs `import()`. They load

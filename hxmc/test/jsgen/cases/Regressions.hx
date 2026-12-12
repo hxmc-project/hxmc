@@ -9,6 +9,8 @@
 //    implementations: what it may run)
 //  - strings holding the characters the printer marks source positions with (U+E000, U+E001)
 //  - a module-level property with no storage, in a module only a split uses (regress.Props)
+//  - module-level variables reassigned after a split's file loaded, read and written from a split nested in it
+//    (regress.Hits), by its initializer and by functions of its file (regress.Surfaces)
 import regress.Interceptor;
 import regress.Traced;
 
@@ -45,12 +47,23 @@ class Regressions {
 			trace(Std.isOfType(shape, Shape) + " " + (shape : Shape).area());
 			Traced.hello();
 			trace(regress.Props.grip());
+			regress.Hits.look("grass");
+			trace(regress.Hits.report());
 			final late = new regress.Late();
 			final lateRing = late.ring;
 			// (the nested split's promise: its output comes before "done", split or not)
 			return js.Bundle.split("regress-late", () -> {
 				regress.Late.LateInterceptor.count();
 				trace(lateRing(2));
+				regress.Hits.look("road");
+				trace(regress.Hits.hit + " " + regress.Hits.count);
+				regress.Hits.count += 10;
+				regress.Hits.count++;
+				regress.Hits.hit = "wall";
+				trace(regress.Hits.report() + " " + regress.Hits.hit + " " + regress.Hits.count);
+				trace(regress.Surfaces.surfaceAt("kerb"));
+				regress.Surfaces.bump();
+				trace(regress.Hits.report());
 				return Traced.twice(21);
 			});
 		}).then(v -> trace("done " + v));
