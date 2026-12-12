@@ -50,7 +50,7 @@ import js.lib.Symbol;
 		var m:Dynamic = untyped o[name];
 		if (m == null) return null;
 		if (Syntax.typeof(o) != "object" && Syntax.typeof(o) != "function") return m.bind(o);
-		var cache:js.lib.Map<Dynamic, Dynamic> = Syntax.code("Object.hasOwn({0}, {1})", o, Hx.closures) ? Hx.get(o, Hx.closures) : Syntax.code("({0}[{1}] = new Map())", o, Hx.closures);
+		var cache:js.lib.Map<Dynamic, Dynamic> = hasOwn(o, Hx.closures) ? Hx.get(o, Hx.closures) : Syntax.code("({0}[{1}] = new Map())", o, Hx.closures);
 		var f:Dynamic = cache.get(m);
 		if (Syntax.strictEq(f, Syntax.code("undefined"))) cache.set(m, f = m.bind(o));
 		return f;
@@ -99,7 +99,7 @@ import js.lib.Symbol;
 		}
 		Hx.set(e, Hx.constructs, names != null ? names : keys);
 		Object.defineProperty(e, cast Symbol.hasInstance, {value: (o:Dynamic) -> o != null && Syntax.strictEq(Hx.get(o, Hx.enumOf), e)});
-		if (Syntax.code("Object.hasOwn({0}, {1})", spec, Hx.name)) Hx.set(e, Hx.name, Hx.get(spec, Hx.name));
+		if (hasOwn(spec, Hx.name)) Hx.set(e, Hx.name, Hx.get(spec, Hx.name));
 		if (meta != null) e.__meta__ = meta;
 		return e;
 	}
@@ -114,7 +114,7 @@ import js.lib.Symbol;
 		function has(c:Dynamic):Bool {
 			while (c != null && !Syntax.strictEq(c, Syntax.code("Function.prototype"))) {
 				if (Syntax.strictEq(c, i)) return true;
-				if (Syntax.code("Object.hasOwn({0}, {1})", c, Hx.interfaces))
+				if (hasOwn(c, Hx.interfaces))
 					for (s in (Hx.get(c, Hx.interfaces) : Array<Dynamic>)) if (Syntax.strictEq(s, i) || has(s)) return true;
 				c = Object.getPrototypeOf(c);
 			}
@@ -126,21 +126,25 @@ import js.lib.Symbol;
 
 	// Loads a split file once and returns its initializers. Bundled output resolves it against the main file.
 	@:needs(files, base, loaded) public static function load(name:String):Dynamic {
-		var url = Syntax.code("new URL($hx.files[{0}] + \".js\", {js.Bundle}.base ?? $hx.base).href", name);
-		return Syntax.code("{js.Bundle}.import({0}).then((m) => $hx.loaded[{1}] ??= m.default($hx))", url, name);
+		var url = Syntax.code("new URL($hx.files[{0}] + \".js\", {js.Bundle}.base != null ? {js.Bundle}.base : $hx.base).href", name);
+		return Syntax.code("{js.Bundle}.import({0}).then((m) => $hx.loaded[{1}] || ($hx.loaded[{1}] = m.default($hx)))", url, name);
 	}
 
 	// The module output's `load`, which resolves against this file.
 	@:key("load") @:needs(files, loaded) public static function loadModule(name:String):Dynamic {
-		var url = Syntax.code("new URL($hx.files[{0}] + \".js\", {js.Bundle}.base ?? import.meta.url).href", name);
-		return Syntax.code("{js.Bundle}.import({0}).then((m) => $hx.loaded[{1}] ??= m.default)", url, name);
+		var url = Syntax.code("new URL($hx.files[{0}] + \".js\", {js.Bundle}.base != null ? {js.Bundle}.base : import.meta.url).href", name);
+		return Syntax.code("{js.Bundle}.import({0}).then((m) => $hx.loaded[{1}] || ($hx.loaded[{1}] = m.default))", url, name);
 	}
 
 	public static function expose(path:String, value:Dynamic) {
 		var parts = path.split(".");
 		var last = parts.pop();
 		var o:Dynamic = Syntax.code("globalThis");
-		for (p in parts) o = Syntax.code("({0}[{1}] ??= {})", o, p);
+		for (p in parts) {
+			var next:Dynamic = untyped o[p];
+			if (next == null) untyped o[p] = next = {};
+			o = next;
+		}
 		Hx.set(o, last, value);
 	}
 
@@ -148,5 +152,8 @@ import js.lib.Symbol;
 
 	public static inline function set(o:Dynamic, k:Dynamic, v:Dynamic):Void untyped o[k] = v;
 
-	public static inline function own(o:Dynamic, s:Symbol):Dynamic return Object.prototype.hasOwnProperty.call(o, s) ? get(o, s) : null;
+	// (ES2015: no Object.hasOwn)
+	static inline function hasOwn(o:Dynamic, k:Dynamic):Bool return Object.prototype.hasOwnProperty.call(o, k);
+
+	public static inline function own(o:Dynamic, s:Symbol):Dynamic return hasOwn(o, s) ? get(o, s) : null;
 }

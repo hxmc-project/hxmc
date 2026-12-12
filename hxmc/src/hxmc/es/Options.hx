@@ -11,6 +11,8 @@ import core.Define;
 	public final sourceMaps:Null<{embedded:Bool, content:Bool}>;
 	public final scheduling:Scheduling;
 	public final orderReport:Bool;
+	// the ECMAScript edition the output keeps to, as a year (-D js-es)
+	public final es:Int;
 
 	// null: hxmc's generator is not asked for (no -D js.mode, no output named .ts)
 	public static function parse(defines:DefineContext, file:String, debug:Bool):Null<Options> {
@@ -56,6 +58,15 @@ import core.Define;
 			case p: reject("js.properties: unknown value " + p + " (off, reported)");
 		}
 		if (has("js.serial") && has("js.parallel")) reject("js.serial and js.parallel: one or the other");
+		// js-es: unset is 5 by now (the compiler's default), which means the newest edition; 6 is ES2015
+		var es = switch Std.parseInt(value(Define.JsEs)) {
+			case null | 5: 2022;
+			case 6: 2015;
+			case y if (y >= 2015): y;
+			case _: reject("js-es: 6 or a year (2015 and up), not " + value(Define.JsEs));
+		}
+		if (es < 2022 && layout.match(Modules(Hot))) reject("js-es: hot mode needs 2022");
+		if (es < 2022 && ts) reject("js-es: TypeScript output is ES2022, which tsc lowers to its own target");
 		return {
 			layout: layout,
 			properties: properties,
@@ -64,7 +75,8 @@ import core.Define;
 				content: has(Define.SourceMapContent)
 			} : null,
 			scheduling: has("js.serial") ? Serial : has("js.parallel") ? Parallel : Pool,
-			orderReport: has("js.order_report")
+			orderReport: has("js.order_report"),
+			es: es
 		};
 	}
 }

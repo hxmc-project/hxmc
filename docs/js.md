@@ -6,8 +6,9 @@ of Haxe's generator (Genjs, upstream's `genjs.ml`). A `--js` build uses it when
 output is byte-identical to the reference compiler. A custom generator set by
 a macro (`haxe.macro.Compiler.setCustomJSGenerator`) replaces both.
 
-The output is ES2022 and nothing older: classes with static fields and
-`static {}` blocks, `#private`, `??`, `?.`, arrows, `const` and `let`. The
+The output is ES2022 by default: classes with static fields and
+`static {}` blocks, `#private`, `??=`, arrows, `const` and `let`. With
+`-D js-es=6` it is ES2015 ([Older editions](#older-editions)). The
 generator brings its own `js.Boot`, `Type`, `Reflect` and `Std`
 (`hxmc/portable/js/_std`), which replace the std's because they read the data
 the generator writes ([Reflection](#reflection)).
@@ -54,7 +55,7 @@ Standard Haxe flags it reads:
 | `--debug`, `-D js-source-map`, `-D source-map` | A source map beside each file ([Source maps](#source-maps)). |
 | `-D source-map=inline` | The map inside the file, as a `data:` URL. |
 | `-D source-map-content` | The source text inside the maps. |
-| `-D js-es` | Raised to 6 before typing, so the std's `#if (js_es >= 6)` code is used. |
+| `-D js-es=<edition>` | The edition the output keeps to: `6` (ES2015) or a year. Unset (or 5, the compiler's default) is 2022. Defined as the year before typing, so `#if (js_es >= 6)` code is used. Below 2022, not with `hot` or a `.ts` output ([Older editions](#older-editions)). |
 | `-D js-enums-as-arrays` | Removed before typing: enum values are objects ([Enums](#enums)). |
 
 
@@ -448,6 +449,31 @@ method at call time (so listeners run new code).
 Limitations: functions the old code already created (a lambda passed as a
 callback) keep their old code. After a restart, delete `_hx_hot.json` or build
 once more, so the next build compares against what is running.
+
+## Older editions
+
+`-D js-es=6` (or a year below 2022) keeps the output to that edition, for
+browsers such as Safari 13 (iOS 13). What changes:
+
+| Below | Instead of | The output has |
+| --- | --- | --- |
+| 2022 | static fields and `static {}` blocks | statements right after the class, in the same order: `C.x = v`, or `Object.defineProperty` for a subclass's static or one named `name`, `length`, `caller` or `arguments` (so an inherited static setter does not run) |
+| 2022 | `#x` | a symbol per class and name, made before the class: `const C$private$x = Symbol("x")`, used as `this[C$private$x]` |
+| 2022 | instance field declarations | nothing (they only ever declare `#private` storage) |
+| 2021 | `a ??= b` | `if (a == null) a = b` |
+| 2021 | `1_000` | `1000` |
+
+The rest of the output is ES2015 already. The exceptions: a split file is
+loaded with `import()`, and in modules mode it is found from `import.meta.url`
+(both ES2020). The runtime uses `globalThis` (ES2020) and `Object.values`
+(ES2017); code that needs other newer APIs (`FinalizationRegistry` for
+`haxe.Finalizer`, say) needs them from the browser or a polyfill.
+
+`make jsgen-check` builds each case with `-D js-es=6` too, and checks that
+the output has no newer syntax (`hxmc/test/jsgen/es2015.mjs`).
+
+Hot reload is for development, so it needs 2022 and lowers nothing.
+TypeScript output stays ES2022, since tsc lowers it to its own `target`.
 
 ## Differences from Genjs at run time
 
