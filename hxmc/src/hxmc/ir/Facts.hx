@@ -98,6 +98,13 @@ class Facts {
 				if (w == hxmc.Effects.UNKNOWN) return;
 				switch e {
 					case ECall(g, _): callee(g);
+					// (a field store at a literal offset: that offset's bucket, as
+					// MirBuild classes it; at any other, any memory: Effects.host)
+					case ECallHost(n, args, _) if (StringTools.startsWith(n, "hxmc_unsafe_Mem_setField") && args.length == 3 && args[1].match(EInt(_))):
+						w |= (1 << hxmc.Effects.fieldAt(switch args[1] {
+							case EInt(v): v;
+							case _: 0;
+						})) | (1 << hxmc.Opt.MOther);
 					case ECallHost(n, _, _):
 						var g = bySymbol.get(n);
 						if (g != null) callee(g) else w |= hxmc.Effects.host(n);
