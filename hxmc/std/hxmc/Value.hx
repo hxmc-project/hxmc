@@ -26,17 +26,21 @@ import hxmc.unsafe.Mem;
 	collector skips a number's word where it scans references. Such an array
 	is never seen as another type (Dynamic, `NativeArray<T>`): the compiler
 	refuses the conversion. An `Array<Value>` and the values of a `Map` hold
-	Dynamic, as for a type parameter: a number is boxed there.
+	Dynamic, as for a type parameter: a number is boxed there, and decoded
+	when it is read back.
 
-	The tests read the tag alone, inline. A number that reached a Value as a
-	box (from Dynamic, or through generic storage that holds Dynamic) is a
-	reference to them until `ofDynamic` encodes it. The conversions `toInt`,
-	`toFloat` and `toDynamic` take any value, as a type parameter's do.
-	Equality is left to the language: `==` is a type parameter's (numbers by
-	value, NaN unequal), `same` compares the words.
+	A Value's number is always a word: where a Value is taken from a type
+	that may hold a box (Dynamic, a type parameter's value, `Null<Int>`,
+	generic storage), an Int's or a Float's box is decoded, inline, without
+	allocating (a function typed with Value, called by generic code, too: it
+	decodes its arguments). So the tests, which read the tag alone, are
+	complete. The conversions `toInt`, `toFloat` and `toDynamic` take any
+	value, as a type parameter's do. Equality is left to the language: `==`
+	is a type parameter's (numbers by value, NaN unequal), `same` compares
+	the words.
 **/
 @:coreType abstract Value {
-	// (the constructors are the compiler's, FnLower.valueOf: the argument
+	// (the constructors are the compiler's, FnLower.call: the argument
 	// converted to the parameter's type first, which an inline function's
 	// cast of its argument would not do: ofFloat(0) of an Int literal)
 

@@ -56,6 +56,15 @@ class ValueWords {
 	@:hxmc.unsafe static function viaBits(v:Value):Value
 		return Value.ofBits(v.bits());
 
+	// a function typed with Value called by generic code with a box (an Array<T>'s element, a T from Dynamic)
+	@:noInline static function first<T>(a:Array<T>, f:T->Bool):Bool
+		return f(a[0]);
+
+	@:noInline static function callDyn<T>(f:Dynamic, x:T):Bool {
+		var g:T->Bool = f;
+		return g(x);
+	}
+
 	@:noInline static function id<T>(x:T):T
 		return x;
 
@@ -97,6 +106,8 @@ class ValueWords {
 		check("a Map<String, Value>", m.get("f").isFloat() && m.get("i").isInt() && m.get("i").intValue() == -7 && m.get("none").isNull());
 		var tv:Value = cast id((7 : Dynamic));
 		check("a type parameter's box", tv.isInt() && tv.intValue() == 7);
+		check("a Value function called by generic code", first([Value.ofInt(7)], v -> v.isInt()) && first([Value.ofFloat(0.5)], v -> v.isFloat())
+			&& callDyn((v:Value) -> v.isInt() && v.intValue() == 3, (3 : Dynamic)) && callDyn((v:Value) -> v.isFloat(), (2.5 : Dynamic)));
 		check("toDynamic", Std.string(Value.ofInt(3).toDynamic()) == "3" && Std.string(Value.ofFloat(0.5).toDynamic()) == "0.5"
 			&& Std.isOfType(Value.ofFloat(0.5).toDynamic(), Float));
 		check("Std.isOfType of a Value", Std.isOfType(Value.ofInt(3), Int) && Std.isOfType(Value.ofFloat(3.5), Float) && Std.isOfType(Value.ofRef("s"), String));
