@@ -93,6 +93,23 @@ class WatchedCallbacks extends CompilerCallbacks {
 		return () -> g(null);
 	}
 
+	// (what runs after the init macros, before the typing: part of them for the cache, ModuleCache.initPhase)
+	override public function addAfterInitMacros(f:Void->Void) {
+		super.addAfterInitMacros(() -> {
+			var s = ModuleCache.current();
+			if (s == null) {
+				f();
+				return;
+			}
+			s.initCallbacks++;
+			try f() catch (e:Dynamic) {
+				s.initCallbacks--;
+				throw e;
+			}
+			s.initCallbacks--;
+		});
+	}
+
 	override public function addAfterTyping(f:Array<ModuleType>->Void) {
 		early("onAfterTyping");
 		super.addAfterTyping(typing() ? outside(f) : f);

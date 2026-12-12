@@ -221,6 +221,27 @@ class ModuleCacheState {
 		if (log) Sys.println("hxmc: module cache: " + core.Globals.sTypePath(path) + " typed again with a module of its cycle");
 	}
 	public var openTime = 0.0;
+	// the init macros (--macro) as the build gives them, the files of the
+	// macros' code they ran (the macros' context's modules), and what stands for
+	// them all in every module's reads (role 4, initKey; null: not known yet)
+	public var initMacros:Array<String> = [];
+	public var initFiles = new Map<String, Bool>();
+	public var initVolatile = false;
+	public var initKey:Null<String> = null;
+	// the memo classes (ModuleCache.isMemo), by class and by Eval's hash of
+	// their path ("": not one), what each read while it computed, the
+	// modules (role|key) whose macros used each
+	public var memoClass = new haxe.ds.ObjectMap<TClass, Bool>();
+	public var memoByHash = new Map<Int, String>();
+	public var memoReads = new Map<String, Map<String, Bool>>();
+	public var memoUsers = new Map<String, Map<String, Bool>>();
+	public var memoMakers = new Map<String, Array<Dynamic>>();
+	public var memoDeps = new Map<String, Array<ModuleDef>>();
+	public var memoSeen = false;
+	// the macros' context's modules installed before the init macros ran
+	public var macroEarly = false;
+	// the init macros' callbacks running (onAfterInitMacros)
+	public var initCallbacks = 0;
 
 	// the modules typed from their source whose classes are being built
 	// (TypeloadModule.buildClassHook)
@@ -463,6 +484,7 @@ class ModuleCacheState {
 
 	// a define's value in a role now (null: not defined); "*": all of them
 	public function value(role:Int, name:String):Null<String> {
+		if (role == 4) return initKey == null ? "?" : initKey;
 		if (role >= 2) {
 			var k = role + "\x00" + name;
 			if (macroValues.exists(k)) return macroValues.get(k);
@@ -528,6 +550,7 @@ class ModuleCacheState {
 							case "p": "full path of ";
 							case _: "";
 						}) + r.name.substr(i + 1) + ", read by a macro";
+					case 4: "init macros";
 					case _: "define " + r.name;
 				};
 		return "defines";

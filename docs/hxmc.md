@@ -1287,10 +1287,30 @@ so their macros run again in the next interpreter: else a module whose
 build macro kept state there stays restored without it, and every later
 build that reads the state fails.
 
+**Init macros** run every build, after the macros' context's modules are
+installed (they are keyed without them). What they do is data the typing
+then sees (defines, class paths, global metadata, callbacks, the state of
+macro classes), so every program module's key holds one read standing for
+them (role 4): their calls in order and the content of the files of every
+module in the macros' context once they ran; the defines, files and
+environment they read are reads of the build. Their `onAfterInitMacros`
+callbacks count as part of them. Statics they write are no module's state.
+A nondeterministic call in them makes the key new (nothing restored), or
+the build again from nothing when it is in such a callback; init macros
+that change the macros' context's defines make the build write nothing.
+
+**`@:hxmc.memo`** on a macro class: its statics cache what its code
+computes, so they are not state (no module is typed again because another
+macro used them). The reads made while one of its frames is on the macro
+stack (files, environment, defines) and the modules looked up there
+(dependencies added under its frame) are added, at the capture, to every
+module whose macros used the class.
+
 **Not cached**: display requests, the server itself, several
-compilations, init macros, deprecated defines, HXB libraries and output,
-WASI. A callback registered outside a module's typing, or a macro setting
-a define, makes the build write nothing. A module whose types share a path
+compilations, deprecated defines, HXB libraries and output, WASI. A
+callback registered outside a module's typing (but an init macro's), or a
+macro setting a define (but an init macro), makes the build write
+nothing. A module whose types share a path
 (eval's `mbedtls.SslAuthmode`) is not kept.
 
 `make test-module-cache` checks that outputs are byte-identical with and
