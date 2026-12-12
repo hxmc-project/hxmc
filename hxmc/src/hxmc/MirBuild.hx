@@ -2399,6 +2399,8 @@ class MirBuild extends MirWriter {
 			case "untagFloat": untagTo(TF64, ex(args[0]));
 			case "untagBool": untagTo(TBool, ex(args[0]));
 			case "untagDynamic": untagTo(TRef(RAny), ex(args[0]));
+			// (a hxmc.Value's word and its bits: the same register)
+			case "wordBits" | "bitsWord": ex(args[0]);
 			case "getI8": ld(I32, 1, true);
 			case "getU8": ld(I32, 1, false);
 			case "getI16": ld(I32, 2, true);

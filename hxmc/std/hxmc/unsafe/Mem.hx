@@ -86,6 +86,10 @@ extern class Mem {
 	static function untagFloat(w:I64):Float;
 	static function untagBool(w:I64):Bool;
 	static function untagDynamic(w:I64):Dynamic;
+	// a hxmc.Value's (or a type parameter's) word as its 64 bits (pure), and 64 bits as one (unsafe:
+	// a reference's must be a live object's address or null)
+	static function wordBits<T>(w:T):I64;
+	static function bitsWord<T>(b:I64):T;
 	// calls code at fn with the C ABI (GC points: the callee may collect):
 	// fn(a) and fn(a, b) returning a reference
 	static function callRef1(fn:Ptr, a:Dynamic):Dynamic;

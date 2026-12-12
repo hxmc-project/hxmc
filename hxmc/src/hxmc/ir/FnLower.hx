@@ -563,7 +563,7 @@ class FnLower {
 	// the intrinsics of hxmc.unsafe (MirBuild.intrinsic): no GC point but the
 	// allocations; these are pure (they read no memory)
 	public static var PURE_INTRINSICS = [
-		for (n in ["addr", "obj", "sym", "cstr", "abi", "os", "arm", "target", "platform", "mirHost", "compact", "ult", "spanUlt", "zext", "udiv", "urem", "stack", "structSlot", "f64Bits", "bitsF64", "f32Bits", "bitsF32", "words", "tagInt", "tagFloat", "tagBool"])
+		for (n in ["addr", "obj", "sym", "cstr", "abi", "os", "arm", "target", "platform", "mirHost", "compact", "ult", "spanUlt", "zext", "udiv", "urem", "stack", "structSlot", "f64Bits", "bitsF64", "f32Bits", "bitsF32", "words", "tagInt", "tagFloat", "tagBool", "wordBits", "bitsWord"])
 			"hxmc_unsafe_Mem_" + n => true
 	];
 
@@ -972,6 +972,12 @@ class FnLower {
 				return unbox(x, from, n);
 			case [TStruct(n, _), _] | [_, TStruct(n, _)]:
 				structFail('the struct $n converted to or from a number');
+			// a NativeArray<hxmc.Value> holds words (Lower.isValue), which the
+			// runtime and every other view read as references: it is seen as no
+			// other type, nor taken from one (docs/plans/value.md)
+			case [TRef(RNativeArr(TRef(RTag))), TRef(RNativeArr(TRef(RTag)))]:
+			case [TRef(RNativeArr(TRef(RTag))), _] | [_, TRef(RNativeArr(TRef(RTag)))] if (!x.match(ENull(_))):
+				throw new LowerError('a NativeArray<hxmc.Value> (or Vector<hxmc.Value>) holds tagged words: it cannot be converted to or from another type (Dynamic, NativeArray<T>, an Array)', curExpr != null ? where(curExpr) : "");
 			case [TRef(RClos(a)), TRef(r)] if (!r.match(RClos(_)) && hasStruct(a)):
 				structFail('a function taking or returning a struct value cannot become ' + (r == RAny ? "Dynamic" : "another type") + ' (call it directly)');
 			case _:
@@ -1104,7 +1110,7 @@ class FnLower {
 	// the type of the values of a NativeArray's elements: a byte's an Int, a
 	// Null<Int>'s or Null<Float>'s a box (Dynamic: the storage holds references)
 	static function elemValue(elem:Ty):Ty
-		return elem == TU8 ? TI32 : Ir.isWord(elem) ? TRef(RAny) : elem;
+		return elem == TU8 ? TI32 : elem.match(TRef(RTag)) ? elem : Ir.isWord(elem) ? TRef(RAny) : elem;
 
 	// the suffix of the typed accesses of a NativeArray (MirBuild), by nativeKind
 	static final NATIVE_SUFFIX = ["p", "i", "f", "l", "b", "u"];
@@ -3393,6 +3399,12 @@ class FnLower {
 
 	function intrinsicStatic(name:String, cargs:Vector<TExpr>, e:TExpr):Null<Ex> {
 		return switch name {
+			// a hxmc.Value's word and its bits, as they are (the extern's
+			// signature would box the word: hty)
+			case "hxmc_unsafe_Mem_wordBits" if (cargs.length == 1):
+				coerce(ECallHost(name, vector(coerce(value(cargs[0]), tyOf(cargs[0]), TRef(RTag))), TI64), TI64, tyOf(e));
+			case "hxmc_unsafe_Mem_bitsWord" if (cargs.length == 1):
+				coerce(ECallHost(name, vector(coerce(value(cargs[0]), tyOf(cargs[0]), TI64)), TRef(RTag)), TRef(RTag), tyOf(e));
 			case "Std_int" if (cargs.length == 1):
 				var mm = intMinMax(cargs[0]);
 				if (mm != null) return coerce(mm, TI32, tyOf(e));

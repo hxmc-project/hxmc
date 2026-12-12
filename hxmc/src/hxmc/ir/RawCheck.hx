@@ -39,7 +39,7 @@ class RawCheck {
 	public static inline var RULE = "raw memory needs @:hxmc.unsafe";
 
 	// Mem's functions of values beyond the safe kernels' (KernelCheck.PURE_MEM)
-	static final VALUES = ["mirHost", "compact", "abi", "tagInt", "tagFloat", "tagBool", "untagInt", "untagFloat", "untagBool"];
+	static final VALUES = ["mirHost", "compact", "abi", "tagInt", "tagFloat", "tagBool", "untagInt", "untagFloat", "untagBool", "wordBits"];
 
 	// hxmc.unsafe's classes of C functions, raw through their types only
 	static final C_CLASSES = ["LibC", "Posix", "Win32", "Winsock", "Linux"];

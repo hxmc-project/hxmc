@@ -123,8 +123,9 @@ class TagCheck {
 				ex(o);
 				exs(args, i -> i < s.args.length ? s.args[i] : null, "a structural call");
 			case ECallHost(n, args, _):
-				// (the runtime's arguments are Dynamic's: only hx_tag_eq takes words)
-				exs(args, i -> n == "hx_tag_eq" ? null : TRef(RAny), "the runtime's " + n);
+				// (the runtime's arguments are Dynamic's: only hx_tag_eq takes words, and
+				// Mem.wordBits a hxmc.Value's; a NativeArray<Value>'s elements are words)
+				exs(args, i -> n == "hx_tag_eq" || n == "hxmc_unsafe_Mem_wordBits" || (i == 2 && n == "hxmc_narray_set_p" && Ir.typeOf(args[0]).match(TRef(RNativeArr(TRef(RTag))))) ? null : TRef(RAny), "the runtime's " + n);
 			case ENewEnum(c, args):
 				exs(args, i -> c.params[i], "an enum argument");
 			case ENewArr(elem, args):
