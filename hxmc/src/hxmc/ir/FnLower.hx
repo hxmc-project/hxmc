@@ -2915,6 +2915,18 @@ class FnLower {
 			case _:
 		}
 		switch strip(f).eexpr {
+			// hxmc.Value's constructors: the argument as the parameter's type, then
+			// its word (an Int's or a Float's encoded, a Bool's static box, a
+			// reference as it is: docs/plans/value.md)
+			case TField(_, FStatic({clKind: KAbstractImpl(a)}, cf)) if (cf.cfExpr == null && cargs.length == 1 && a.aPath.name == "Value" && a.aPath.pack.join(".") == "hxmc"):
+				var t = switch cf.cfName {
+					case "ofInt": TI32;
+					case "ofFloat": TF64;
+					case "ofBool": (TBool : Ty);
+					case "ofRef": TRef(RAny);
+					case n: return fail("hxmc.Value." + n + ": not a constructor", e);
+				};
+				return coerce(coerce(coerce(value(cargs[0]), tyOf(cargs[0]), t), t, TRef(RTag)), TRef(RTag), rt);
 			// a selector literal (hxmc.objc.Selector.of)
 			case TField(_, FStatic({clKind: KAbstractImpl(a)}, cf)) if (cf.cfName == "of" && a.aPath.name == "Selector" && a.aPath.pack.join(".") == "hxmc.objc"):
 				var name = switch strip(cargs[0]).eexpr {
@@ -3064,6 +3076,16 @@ class FnLower {
 			// recording of a throw and report of an uncaught exception)
 			case TField(_, FStatic(c, cf)) if (!Lower.lines && rt == TVoid && Lower.hasMeta(":hxmc.withStacks", cf.cfMeta)):
 				return EInt(0);
+			// NativeArray.blit's copy from a NativeArray<hxmc.Value> into another:
+			// the runtime's memmove of 8-byte elements of one kind (references'
+			// storage), the one place a word array passes as Dynamic (coerce)
+			case TField(_, FStatic(c, cf)) if (cf.cfName == "move" && c.clPath.name == "NArray" && c.clPath.pack.join(".") == "hxmc.rt" && cargs.length == 5
+				&& tyOf(cargs[0]).match(TRef(RNativeArr(TRef(RTag)))) && tyOf(cargs[2]).match(TRef(RNativeArr(TRef(RTag))))):
+				var fn = l.staticFunc(c, cf);
+				var xs = operands(cargs);
+				var tys = callTys(fn);
+				return callFn(fn, vector(ECast(tys[0], xs[0]), coerce(xs[1], tyOf(cargs[1]), tys[1]), ECast(tys[2], xs[2]), coerce(xs[3], tyOf(cargs[3]), tys[3]),
+					coerce(xs[4], tyOf(cargs[4]), tys[4])), rt);
 			case TField(_, FStatic(c, cf)):
 				var fn = l.staticFunc(c, cf);
 				if (!fi.declKernel && !fi.declUnsafe && KernelCheck.takesProof(cf.cfType))

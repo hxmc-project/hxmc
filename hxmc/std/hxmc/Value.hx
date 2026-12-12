@@ -36,28 +36,28 @@ import hxmc.unsafe.Mem;
 	value, NaN unequal), `same` compares the words.
 **/
 @:coreType abstract Value {
+	// (the constructors are the compiler's, FnLower.valueOf: the argument
+	// converted to the parameter's type first, which an inline function's
+	// cast of its argument would not do: ofFloat(0) of an Int literal)
+
 	/** The word of an Int. **/
-	public static inline function ofInt(v:Int):Value
-		return cast v;
+	public static function ofInt(v:Int):Value;
 
 	/** The word of a Float (a NaN's is the canonical NaN's). **/
-	public static inline function ofFloat(v:Float):Value
-		return cast v;
+	public static function ofFloat(v:Float):Value;
 
 	/** The word of a Bool: its static box, a reference. **/
-	public static inline function ofBool(v:Bool):Value
-		return cast v;
+	public static function ofBool(v:Bool):Value;
 
 	/** A reference as it is (a number's box stays a reference: `ofDynamic`). **/
-	public static inline function ofRef(v:Dynamic):Value
-		return cast v;
+	public static function ofRef(v:Dynamic):Value;
 
 	/**
 		The value of a Dynamic: an Int's or a Float's box as the number's word,
 		any other reference as it is.
 	**/
 	public static inline function ofDynamic(v:Dynamic):Value
-		return Std.isOfType(v, Float) ? ofBox(v) : cast v;
+		return Std.isOfType(v, Float) ? ofBox(v) : ofRef(v);
 
 	// (a box of either number, out of line)
 	static function ofBox(v:Dynamic):Value

@@ -122,10 +122,10 @@ class TagCheck {
 			case ECallAnon(_, s, o, args):
 				ex(o);
 				exs(args, i -> i < s.args.length ? s.args[i] : null, "a structural call");
-			case ECallHost(n, args, _):
+			case ECallHost(n, args, t):
 				// (the runtime's arguments are Dynamic's: only hx_tag_eq takes words, and
 				// Mem.wordBits a hxmc.Value's; a NativeArray<Value>'s elements are words)
-				exs(args, i -> n == "hx_tag_eq" || n == "hxmc_unsafe_Mem_wordBits" || (i == 2 && n == "hxmc_narray_set_p" && Ir.typeOf(args[0]).match(TRef(RNativeArr(TRef(RTag))))) ? null : TRef(RAny), "the runtime's " + n);
+				exs(args, i -> wordArg(n, args, t, i) ? null : TRef(RAny), "the runtime's " + n);
 			case ENewEnum(c, args):
 				exs(args, i -> c.params[i], "an enum argument");
 			case ENewArr(elem, args):
@@ -140,6 +140,16 @@ class TagCheck {
 				exs(args, i -> TRef(RAny), "a structure's field");
 		}
 	}
+
+	// whether argument i of the runtime's n (args, its result t) takes a word
+	static function wordArg(n:String, args:Vector<Ex>, t:Ty, i:Int):Bool
+		return switch n {
+			case "hx_tag_eq" | "hxmc_unsafe_Mem_wordBits": true;
+			// (a NativeArray<hxmc.Value>'s elements: Lower.isValue)
+			case "hxmc_narray_set_p": i == 2 && Ir.typeOf(args[0]).match(TRef(RNativeArr(TRef(RTag))));
+			case "hxmc_narray_lit": i > 0 && t.match(TRef(RNativeArr(TRef(RTag))));
+			case _: false;
+		}
 
 	function stmts(ss:Vector<Stmt>)
 		for (s in ss)
