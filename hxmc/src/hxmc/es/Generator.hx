@@ -283,10 +283,13 @@ abstract class Generator {
 			case TClassDecl(c):
 				var m = fieldsModule(c);
 				var item = add(t, m == null ? c.clPath : m.mPath);
-				// register all module fields now, so the minifier sees even those nothing reads (@:expose)
+				// register all module fields now, so the minifier sees even those nothing reads (@:expose); only their
+				// names: moduleField() would also record a use by the current file, so a split would export every module
+				// field to it, even a property with no storage (`var x(get, never)`), which has no binding to export
 				if (m != null) for (f in c.clStatics) {
-					moduleFieldOwner.set(dot(m.mPath) + "." + f.cfName, item);
-					moduleField(m, f);
+					var k = moduleFieldKey(m, f);
+					moduleFieldOwner.set(k, item);
+					if (!moduleFields.exists(k)) moduleFields.set(k, new Sym(SLocal, f.cfName));
 				}
 			case TEnumDecl(e) if (!hasEnumFlag(e, EnExtern)):
 				add(t, e.ePath);

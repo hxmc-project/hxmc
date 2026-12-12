@@ -8,6 +8,7 @@
 //  - a static whose initializer reaches a class of a later module through an interface's method (its
 //    implementations: what it may run)
 //  - strings holding the characters the printer marks source positions with (U+E000, U+E001)
+//  - a module-level property with no storage, in a module only a split uses (regress.Props)
 import regress.Interceptor;
 import regress.Traced;
 
@@ -43,6 +44,7 @@ class Regressions {
 			trace(ring(1));
 			trace(Std.isOfType(shape, Shape) + " " + (shape : Shape).area());
 			Traced.hello();
+			trace(regress.Props.grip());
 			final late = new regress.Late();
 			final lateRing = late.ring;
 			// (the nested split's promise: its output comes before "done", split or not)
