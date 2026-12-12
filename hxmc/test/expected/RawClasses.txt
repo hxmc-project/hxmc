@@ -1,0 +1,10 @@
+exit 0
+fields 100 100 42 5
+mixed 41 42
+dynamic 4 16
+elems 2480
+bytes 10101 256
+wrap 2147483647 wrapped 2147483647 wrapped
+mask 00000000FFFFFFFF 5
+bss 5 6 true
+wide 0000000000000000

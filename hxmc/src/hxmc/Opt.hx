@@ -178,6 +178,7 @@ class Opt {
 		// return, starts with new memory versions, so no load from before
 		// is reused there; values computed before setjmp are immutable and
 		// live across it in memory or callee-saved registers)
+		symAddrs();
 		versions(cfg);
 		canonicalize();
 		gvn(cfg);
@@ -185,6 +186,10 @@ class Opt {
 		rewrite();
 		dce();
 	}
+
+	// a 64-bit constant outside the 32-bit immediates' range (signed)
+	static inline function wide(i:MIns):Bool
+		return i.op == Const && i.ty == I64 && i.sym == null && i.imm2 != (i.imm < 0 ? -1 : 0);
 
 	// ---- unswitching
 
@@ -587,11 +592,24 @@ class Opt {
 			// (inv: what leaves this loop)
 			for (i in hoist)
 				inv[i.id] = false;
-			// only constants: nothing worth a block
+			// only constants: nothing worth a block, but for a 64-bit constant
+			// no instruction takes as an immediate (x86-64's movabs: a NaN-box's
+			// tag), made once before the loop instead of in each round
 			var worth = false;
 			for (i in hoist)
-				if (i.op != Const && i.op != ConstF && i.op != SymAddr && i.op != StackAddr) worth = true;
+				if (i.op != Const && i.op != ConstF && i.op != SymAddr && i.op != StackAddr || wide(i)) worth = true;
 			if (!worth) continue;
+			// (copies of one wide constant: one register)
+			var wides = new Map<String, MIns>();
+			for (i in hoist)
+				if (wide(i)) {
+					var k = i.imm + ":" + i.imm2;
+					var w = wides.get(k);
+					if (w == null) wides.set(k, i) else {
+						i.op = Copy;
+						i.a = w.id;
+					}
+				}
 			// the block before the loop
 			var pre = outside;
 			if (outside.succs.length != 1) {
@@ -1175,6 +1193,7 @@ class Opt {
 							} else known = implied(fc[k], fa[k], fb[k], fv[k], c);
 						}
 						if (known == 0 && c.op == Cmp) known = impliedByShift(c, cfg, fc, fa, fb, fv);
+						if (known == 0 && c.op == Cmp) known = impliedNoWrap(c, fc, fa, fb, fv);
 						// (a span's element check a loop proves: Mem.spanUlt)
 						if (known == 0 && c.op == Cmp && c.imm2 == MIns.SPAN_CHECK && inRange(c, cfg, fc, fa, fb, fv))
 							known = c.imm == (CULt : Int) ? 1 : 2;
@@ -1277,6 +1296,65 @@ class Opt {
 		}
 		return decide(cx.cond, lo, hi, cx.k);
 	}
+
+	// Whether c compares x + k (k > 0, 32 bits) with x, the test of an
+	// Int addition's overflow, where a fact bounds x below the largest Int: x <
+	// y (any y) leaves room for k = 1, x < q (a constant) for k <= 2^31 - q;
+	// there x + k does not wrap, so it is above x (a loop's pos + 1 after pos
+	// < length)
+	function impliedNoWrap(c:MIns, fc:Array<Int>, fa:Array<Int>, fb:Array<Int>, fv:Array<Bool>):Int {
+		if (c.a < 0 || c.b < 0 || vals0(c.a).ty != I32) return 0;
+		var cond:Cond = c.imm, x = -1, k = -1.0;
+		inline function addOf(p:Int, q:Int):Bool {
+			var s = vals0(p);
+			var kk = s.op == Add && s.ty == I32 && s.b >= 0 ? intConst(s.b) : null;
+			return kk != null && kk > 0 && sameVal(s.a, q) && {
+				x = q;
+				k = kk;
+				true;
+			};
+		}
+		if (!addOf(c.a, c.b)) {
+			if (!addOf(c.b, c.a)) return 0;
+			cond = switch cond {
+				case CLt: CGt;
+				case CLe: CGe;
+				case CGt: CLt;
+				case CGe: CLe;
+				case o: o;
+			};
+		}
+		var room = 0.0; // (how far below the largest Int x is, at least)
+		for (j in 0...fc.length) {
+			var lt = -1, hiSide = -1;
+			switch [fc[j], fv[j]] {
+				case [CLt, true] | [CGe, false]:
+					lt = fa[j];
+					hiSide = fb[j];
+				case [CGt, true] | [CLe, false]:
+					lt = fb[j];
+					hiSide = fa[j];
+				case [CLe, true] | [CGt, false] if (intConst(fb[j]) != null && sameVal(fa[j], x)):
+					var r = 2147483647.0 - intConst(fb[j]);
+					if (r > room) room = r;
+					continue;
+				case _: continue;
+			}
+			if (lt < 0 || hiSide < 0 || !sameVal(lt, x) || vals0(lt).ty != I32) continue;
+			var q = intConst(hiSide);
+			var r = q != null ? 2147483647.0 - q + 1 : 1.0;
+			if (r > room) room = r;
+		}
+		if (k > room) return 0;
+		return switch cond {
+			case CLt | CLe | CEq: 2;
+			case CGt | CGe | CNe: 1;
+			case _: 0;
+		};
+	}
+
+	inline function vals0(v:Int):MIns
+		return f.vals[v];
 
 	// x cond q for every x in lo .. hi: 1 true, 2 false, 0 either
 	static function decide(cond:Int, lo:Float, hi:Float, q:Float):Int
@@ -1755,7 +1833,8 @@ class Opt {
 		while (y.op == Copy && y.a >= 0)
 			y = f.vals[y.a];
 		if (x == y) return true;
-		return x.op == Const && y.op == Const && x.ty == y.ty && x.sym == null && y.sym == null && x.imm == y.imm && x.imm2 == y.imm2;
+		return x.op == Const && y.op == Const && x.ty == y.ty && x.sym == null && y.sym == null && x.imm == y.imm && x.imm2 == y.imm2
+			|| x.op == SymAddr && y.op == SymAddr && x.sym == y.sym && x.imm == y.imm;
 	}
 
 	function constOf(v:Int):Int {
@@ -3514,6 +3593,18 @@ class Opt {
 	inline function cres(x:Int):Int
 		return x < 0 ? x : canon[res(x)];
 
+	// a symbol's address plus constants: an address of its own (fold), before
+	// the memory classes of accesses (their displacements) and canonicalize
+	function symAddrs() {
+		var again = true;
+		while (again) {
+			again = false;
+			for (b in f.blocks)
+				for (i in b.ins)
+					if (!i.dead && (i.op == Add || i.op == Sub) && i.ty == I64 && i.a >= 0 && f.vals[res(i.a)].op == SymAddr && fold(i)) again = true;
+		}
+	}
+
 	function canonicalize() {
 		canon = MFunc.iota(f.vals.length);
 		// by a hash of the value, then compared exactly
@@ -3670,9 +3761,12 @@ class Opt {
 					}
 					// (a division may trap: not pure, but of constants folded)
 					if ((op == UDiv || op == URem) && fold(i)) continue;
-					if (!(pure(op) || op == Load || op == TlsLoad || objPure(op) || objLoadClass(i) >= 0)) continue;
-					// (a vector constant folded is still numbered: one for its copies)
-					if (fold(i) && i.op != VConst) continue;
+					// (a 64-bit constant no instruction takes as an immediate: one
+					// register for its copies where one is made before them)
+					if (!(pure(op) || op == Load || op == TlsLoad || objPure(op) || objLoadClass(i) >= 0 || wide(i))) continue;
+					// (a vector constant or a symbol's address folded is still
+					// numbered: one for its copies, which then compare equal)
+					if (fold(i) && i.op != VConst && i.op != SymAddr) continue;
 					var h = hash(i);
 					h = (h ^ (h >>> 15)) * 0x2c1b3c6d;
 					var bk = (h ^ (h >>> 12)) & mask;
@@ -3757,6 +3851,18 @@ class Opt {
 		switch i.op {
 			case Or if ((i.ty == I32 || i.ty == I64) && y != null && (rotation(x, y) || rotation(y, x))):
 				return false;
+			// (a symbol's address plus a constant: the address sym + imm, made
+			// where used, as the symbol's is, instead of a register's worth
+			// across the function; a field of a @:hxmc.bss block)
+			case Add | Sub if (i.ty == I64 && x.op == SymAddr && plain(y) && y.imm2 == (y.imm < 0 ? -1 : 0)):
+				var d = haxe.Int64.ofInt(x.imm) + (i.op == Add ? haxe.Int64.ofInt(y.imm) : -haxe.Int64.ofInt(y.imm));
+				if (d.high != (d.low < 0 ? -1 : 0) || d.low < -0x40000000 || d.low > 0x40000000) return false;
+				i.op = SymAddr;
+				i.sym = x.sym;
+				i.imm = d.low;
+				i.imm2 = 0;
+				i.a = i.b = i.c = -1;
+				return true;
 			case Add | Sub | Mul | And | Or | Xor | Shl | Sar | Shr if (i.ty == I32 && plain(x) && plain(y)):
 				var a = x.imm, b = y.imm;
 				return set(switch i.op {
@@ -3878,6 +3984,35 @@ class Opt {
 				i.imm = i.imm2 = 0;
 				i.a = i.b = i.c = -1;
 				return true;
+			// (an Int extended and masked to its 32 bits: zero-extended, a
+			// 32-bit move; a NaN-boxed int's payload)
+			case And if (i.ty == I64 && (x.op == SExt || x.op == ZExt) && x.a >= 0 && f.vals[res(x.a)].ty == I32 && plain(y) && y.imm == -1 && y.imm2 == 0):
+				i.op = ZExt;
+				i.a = res(x.a);
+				i.b = -1;
+				return true;
+			// (values of known bounds, a byte loaded, a mask, a choice of
+			// such: charCodeAt's -1 or byte; compared where the bounds decide)
+			case Cmp if (y != null && i.imm < (FEq : Int) && x.ty == y.ty && x.ty != F64):
+				if (!range(i.a, 0)) return false;
+				var xl = rlo, xh = rhi;
+				if (!range(i.b, 0)) return false;
+				var yl = rlo, yh = rhi;
+				var c:Cond = i.imm;
+				// (unsigned: as signed where both are not negative)
+				if (c == CULt || c == CULe || c == CUGt || c == CUGe) {
+					if (xl < 0 || yl < 0) return false;
+					c = c == CULt ? CLt : c == CULe ? CLe : c == CUGt ? CGt : CGe;
+				}
+				var r = switch c {
+					case CEq: xh < yl || xl > yh ? 0 : xl == xh && yl == yh && xl == yl ? 1 : -1;
+					case CNe: xh < yl || xl > yh ? 1 : xl == xh && yl == yh && xl == yl ? 0 : -1;
+					case CLt: xh < yl ? 1 : xl >= yh ? 0 : -1;
+					case CLe: xh <= yl ? 1 : xl > yh ? 0 : -1;
+					case CGt: xl > yh ? 1 : xh <= yl ? 0 : -1;
+					case _: xl >= yh ? 1 : xh < yl ? 0 : -1;
+				};
+				return r >= 0 ? set(r, 0) : false;
 			case SExt if (plain(x) && x.ty == I32 && i.ty == I64):
 				return set(x.imm, x.imm < 0 ? -1 : 0);
 			case ZExt if (plain(x) && x.ty == I32 && i.ty == I64):
@@ -3897,6 +4032,48 @@ class Opt {
 			case _:
 				return false;
 		}
+	}
+
+	// the bounds of a value, where known (range: into rlo and rhi, signed,
+	// both in 32 bits): constants, loads of 1 or 2 bytes, masks, extensions
+	// of those and choices of them (Select, Phi: a few deep, so a loop's
+	// phi through its own back edge is unknown)
+	var rlo = 0;
+	var rhi = 0;
+
+	function range(v:Int, depth:Int):Bool {
+		if (v < 0 || depth > 4) return false;
+		var x = f.vals[res(v)];
+		inline function is(lo:Int, hi:Int):Bool {
+			rlo = lo;
+			rhi = hi;
+			return true;
+		}
+		return switch x.op {
+			case Const if (x.sym == null && (x.ty == I32 || x.ty == I64 && x.imm2 == (x.imm < 0 ? -1 : 0))): is(x.imm, x.imm);
+			case Load if (x.size == 1): x.signed ? is(-128, 127) : is(0, 255);
+			case Load if (x.size == 2): x.signed ? is(-32768, 32767) : is(0, 65535);
+			case Copy: range(x.a, depth + 1);
+			case SExt if (x.ty == I64 && x.a >= 0 && f.vals[res(x.a)].ty == I32): range(x.a, depth + 1);
+			case ZExt if (x.ty == I64 && x.a >= 0 && f.vals[res(x.a)].ty == I32): range(x.a, depth + 1) && rlo >= 0;
+			case And if (x.b >= 0 && f.vals[res(x.b)].op == Const && f.vals[res(x.b)].sym == null && f.vals[res(x.b)].imm >= 0 && f.vals[res(x.b)].imm2 == 0):
+				var m = f.vals[res(x.b)].imm;
+				range(x.a, depth + 1) && rlo >= 0 && rhi < m ? true : is(0, m);
+			case Select if (x.ty == I32 || x.ty == I64):
+				if (!range(x.b, depth + 1)) return false;
+				var lo = rlo, hi = rhi;
+				if (!range(x.c, depth + 1)) return false;
+				is(rlo < lo ? rlo : lo, rhi > hi ? rhi : hi);
+			case Phi if ((x.ty == I32 || x.ty == I64) && x.args.length > 0):
+				var lo = 0, hi = 0;
+				for (k in 0...x.args.length) {
+					if (!range(x.args[k], depth + 1)) return false;
+					if (k == 0 || rlo < lo) lo = rlo;
+					if (k == 0 || rhi > hi) hi = rhi;
+				}
+				is(lo, hi);
+			case _: false;
+		};
 	}
 
 	// an Int converted to a Float (I2F of an I32: exact, never NaN)

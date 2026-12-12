@@ -576,7 +576,7 @@ class WasmGen {
 			case Load:
 				(i.size <= 4 && !i.signed)
 				|| i.mem == Opt.MHdr
-				|| (i.b < 0 && i.imm == 0 && vals[i.a].op == SymAddr && isWasmPtrCell(vals[i.a].sym))
+				|| (i.b < 0 && i.imm == 0 && vals[i.a].op == SymAddr && vals[i.a].imm == 0 && isWasmPtrCell(vals[i.a].sym))
 				|| (i.mem != Opt.MFrame && isWasmPtrTy(i.vty));
 			case Add:
 				(isLowLinearBase(i.a) && isSmallU32Const(i.b)) || (isLowLinearBase(i.b) && isSmallU32Const(i.a));
