@@ -255,11 +255,13 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
 		var mf = m;
 		var addrUses = hxmc.Lir.Arrays.filled(mf.vals.length, 0); // uses as the base of a load or store
 		var baseUses = hxmc.Lir.Arrays.filled(mf.vals.length, 0); // (of those without an index)
+		var indexUses = hxmc.Lir.Arrays.filled(mf.vals.length, 0); // uses as the index of a load or store
 		for (b in mf.blocks)
 			for (i in b.ins)
 				if ((i.op == Load || i.op == Store) && i.imm > -0x40000000 && i.imm < 0x40000000) {
 					addrUses[i.a]++;
 					if (i.b < 0 && (i.op == Load || i.c != i.a)) baseUses[i.a]++;
+					if (i.b >= 0 && i.b != i.a && (i.op == Load || i.c != i.b)) indexUses[i.b]++;
 				}
 		// loads used once by an integer comparison or operation later in their
 		// block, with no store or call between: memory operands of the
@@ -368,6 +370,16 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
 					folded[i.id] = true;
 					scaleFolds[i.id] = true;
 				}
+		// an index extended from 32 bits where its register already is (a
+		// 32-bit operation's result zero-extended, a loop's counter): the register
+		// itself, no move (zextIndex)
+		zextIndex = new Map();
+		for (b in mf.blocks)
+			for (i in b.ins)
+				if ((i.op == ZExt && zeroExtended(i.a, false) || i.op == SExt && zeroExtended(i.a, true)) && indexUses[i.id] > 0 && indexUses[i.id] == useCount[i.id]) {
+					folded[i.id] = true;
+					zextIndex[i.id] = true;
+				}
 		// constants and symbol addresses used once by a foldable user are not computed on their own
 		for (b in mf.blocks)
 			for (i in b.ins)
@@ -427,6 +439,11 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
 		}
 	}
 
+	var zextIndex:Map<Int, Bool>;
+
+	inline function useIndex(v:Int):Int
+		return use(zextIndex.exists(v) ? m.vals[v].a : v);
+
 	// a memory operand for base value + index value * scale + disp: folds
 	// symbol and frame addresses
 	function memOf(x:LIns, base:Int, index:Int, scale:Int, disp:Int) {
@@ -442,7 +459,7 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
 			x.disp += c.imm;
 			x.dsym = c.sym;
 			x.base = use(bi.a);
-			if (index >= 0) x.index = use(index);
+			if (index >= 0) x.index = useIndex(index);
 		} else if (folded[base] && scaleFolds.exists(base)) {
 			x.index = use(bi.a);
 			x.scale = 8;
@@ -462,11 +479,11 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
 				l.slot = bi.imm;
 				x.base = r;
 				x.slot = -1;
-				x.index = use(index);
+				x.index = useIndex(index);
 			}
 		} else {
 			x.base = use(base);
-			if (index >= 0) x.index = use(index);
+			if (index >= 0) x.index = useIndex(index);
 		}
 	}
 
@@ -889,6 +906,8 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
 				x.s1 = use(i.b);
 				x.cond = cc;
 				x.size = sz(i.ty);
+			case SExt | ZExt if (zextIndex.exists(i.id)):
+				// (its accesses' index: the register it extends, useIndex)
 			case SExt if (memFolds.exists(i.a)):
 				var l = m.vals[i.a];
 				var x = emit(LOAD);

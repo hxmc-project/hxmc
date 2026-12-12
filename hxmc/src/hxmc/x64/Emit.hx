@@ -168,6 +168,7 @@ class Emit implements hxmc.Target.Emitter {
 			case CMP | CMPI | TEST | TESTI: true;
 			case _: false;
 		}, i -> i.cond ^= 1, 2);
+		sameTests(f);
 		// a 4-byte store of a non-negative constant, then of 0 just after it
 		// (an object's header: its type index, then 0): one 8-byte store of
 		// the first, sign-extended (a symbol's too: RAbs32S)
@@ -286,6 +287,44 @@ class Emit implements hxmc.Target.Emitter {
 		}
 		obj.funcs.push(r);
 		return sym;
+	}
+
+	// A comparison of registers that a block makes again where the flags are
+	// still those of the same comparison: the block's one way in is the
+	// branch that ends the block before, just after that comparison, and only
+	// moves come between (cmp a, b; jge; cmp a, b; jb: the second's flags are
+	// the first's)
+	static function sameTests(f:LFunc) {
+		var refs = new Map<LBlock, Int>(), from = new Map<LBlock, LBlock>();
+		for (b in f.blocks)
+			for (i in b.ins) {
+				if (i.target != null) {
+					refs.set(i.target, (refs.get(i.target) ?? 0) + 1);
+					from.set(i.target, b);
+				}
+				for (t in i.table)
+					refs.set(t, (refs.get(t) ?? 0) + 2);
+			}
+		inline function test(i:LIns):Bool
+			return switch (i.op : XOp) {
+				case CMP | CMPI | TEST | TESTI: i.isym == null;
+				case _: false;
+			};
+		for (bi in 1...f.blocks.length) {
+			var b = f.blocks[bi];
+			if (refs.get(b) != 1) continue;
+			var p = from.get(b), k = p.ins.length - 1;
+			if (k >= 0 && (p.ins[k].op : XOp) == JMP) k--;
+			if (k < 1 || (p.ins[k].op : XOp) != JCC || p.ins[k].target != b && p.ins[p.ins.length - 1].target != b) continue;
+			var c = p.ins[k - 1];
+			if (!test(c)) continue;
+			var j = 0;
+			while (j < b.ins.length && (b.ins[j].op : XOp) == MOV && b.ins[j].d != c.s1 && b.ins[j].d != c.s2)
+				j++;
+			if (j == b.ins.length) continue;
+			var x = b.ins[j];
+			if (test(x) && x.op == c.op && x.size == c.size && x.s1 == c.s1 && x.s2 == c.s2 && x.imm == c.imm) b.ins.splice(j, 1);
+		}
 	}
 
 	// a frame operation (Unwind) whose instruction ends here
