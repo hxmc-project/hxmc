@@ -2341,22 +2341,34 @@ class MirBuild extends MirWriter {
 				case _: throw new Unsupported("unknown intrinsic " + name);
 			}
 		}
-		inline function ld(ty:MTy, size:Int, signed:Bool):Int {
+		inline function ld(ty:MTy, size:Int, signed:Bool, cls:Int = -1):Int {
 			var p = ex(args[0]);
 			var m = memAt(args[1]);
-			return loadM(rawCls(), ty, size, p, m.disp, signed, m.index, 1);
+			return loadM(cls < 0 ? rawCls() : cls, ty, size, p, m.disp, signed, m.index, 1);
 		}
-		inline function st(size:Int, v:Int, p:Int, m:{disp:Int, index:Int}):Int {
-			storeM(rawCls(), size, p, m.disp, v, m.index, 1);
+		inline function st(size:Int, v:Int, p:Int, m:{disp:Int, index:Int}, cls:Int = -1):Int {
+			storeM(cls < 0 ? rawCls() : cls, size, p, m.disp, v, m.index, 1);
 			return iconst(0);
 		}
-		inline function ldAt(ty:MTy, size:Int):Int {
-			var m = memAtIndexed(ex(args[0]), args[1], args[2], size);
-			return loadM(rawCls(), ty, size, m.base, m.disp, false, m.index, size);
+		// (an object field: its offset's bucket, Opt.MFieldAt, where the
+		// offset is a literal, else any memory; an array element: Opt.MElem)
+		inline function fieldCls():Int
+			return switch args[1] {
+				case EInt(v): Opt.MFieldAt + ((v >> 3) & 7);
+				case _: Opt.MOther;
+			};
+		inline function stCls(size:Int, cls:Int):Int {
+			var p = ex(args[0]);
+			var m = memAt(args[1]);
+			return st(size, ex(args[2]), p, m, cls);
 		}
-		inline function stAt(size:Int):Int {
+		inline function ldAt(ty:MTy, size:Int, cls:Int = -1):Int {
 			var m = memAtIndexed(ex(args[0]), args[1], args[2], size);
-			storeM(rawCls(), size, m.base, m.disp, ex(args[3]), m.index, size);
+			return loadM(cls < 0 ? rawCls() : cls, ty, size, m.base, m.disp, false, m.index, size);
+		}
+		inline function stAt(size:Int, cls:Int = -1):Int {
+			var m = memAtIndexed(ex(args[0]), args[1], args[2], size);
+			storeM(cls < 0 ? rawCls() : cls, size, m.base, m.disp, ex(args[3]), m.index, size);
 			return iconst(0);
 		}
 		return switch short {
@@ -2407,6 +2419,22 @@ class MirBuild extends MirWriter {
 			case "getI64" | "getPtr" | "getRef": ld(I64, 8, false);
 			case "getF64": ld(F64, 8, false);
 			case "getF32": special("f32_to_f64", vector(ld(I32, 4, false)), F64);
+			case "fieldI32": ld(I32, 4, false, fieldCls());
+			case "fieldI64" | "fieldPtr": ld(I64, 8, false, fieldCls());
+			case "fieldF64": ld(F64, 8, false, fieldCls());
+			case "setFieldI32": stCls(4, fieldCls());
+			case "setFieldI64" | "setFieldPtr" | "setFieldF64": stCls(8, fieldCls());
+			case "elemI32": ld(I32, 4, false, Opt.MElem);
+			case "elemI64" | "elemPtr": ld(I64, 8, false, Opt.MElem);
+			case "setElemI32": stCls(4, Opt.MElem);
+			case "setElemI64" | "setElemPtr": stCls(8, Opt.MElem);
+			case "elemI32At": ldAt(I32, 4, Opt.MElem);
+			case "elemI64At": ldAt(I64, 8, Opt.MElem);
+			case "setElemI32At": stAt(4, Opt.MElem);
+			case "setElemI64At": stAt(8, Opt.MElem);
+			case "constU8": ld(I32, 1, false, Opt.MConst);
+			case "constI32": ld(I32, 4, false, Opt.MConst);
+			case "constI64" | "constPtr": ld(I64, 8, false, Opt.MConst);
 			case "setI8" | "setI16" | "setI32" | "setI64" | "setPtr" | "setRef" | "setF64":
 				var p = ex(args[0]);
 				var m = memAt(args[1]);
