@@ -104,7 +104,7 @@ class FnLower {
 
 	function erase(t:Ty):Ty
 		return switch t {
-			case TRef(RTag): TRef(RAny);
+			case TRef(RTag | RVal): TRef(RAny);
 			case TRef(RClos(s)) if (Program.sigLetters(s.key).indexOf("t") >= 0): TRef(RClos(l.sig([for (a in s.args) erase(a)], erase(s.ret))));
 			case _: t;
 		}
@@ -813,7 +813,7 @@ class FnLower {
 	// a reference that is never a number: no Dynamic, Null<T>, structure, extern instance or word
 	static function concreteRef(t:Ty):Bool
 		return switch t {
-			case TRef(RAny | RNull(_) | RAnon | RNative(_) | RTag): false;
+			case TRef(RAny | RNull(_) | RAnon | RNative(_) | RTag | RVal): false;
 			case TRef(_): true;
 			case _: false;
 		}
@@ -972,11 +972,11 @@ class FnLower {
 				return unbox(x, from, n);
 			case [TStruct(n, _), _] | [_, TStruct(n, _)]:
 				structFail('the struct $n converted to or from a number');
-			// a NativeArray<hxmc.Value> holds words (Lower.isValue), which the
+			// a NativeArray<hxmc.Value> holds words (Lower.lowerTy), which the
 			// runtime and every other view read as references: it is seen as no
 			// other type, nor taken from one (docs/plans/value.md)
-			case [TRef(RNativeArr(TRef(RTag))), TRef(RNativeArr(TRef(RTag)))]:
-			case [TRef(RNativeArr(TRef(RTag))), _] | [_, TRef(RNativeArr(TRef(RTag)))] if (!x.match(ENull(_))):
+			case [TRef(RNativeArr(TRef(RVal))), TRef(RNativeArr(TRef(RVal)))]:
+			case [TRef(RNativeArr(TRef(RVal))), _] | [_, TRef(RNativeArr(TRef(RVal)))] if (!x.match(ENull(_))):
 				throw new LowerError('a NativeArray<hxmc.Value> (or Vector<hxmc.Value>) holds tagged words: it cannot be converted to or from another type (Dynamic, NativeArray<T>, an Array)', curExpr != null ? where(curExpr) : "");
 			case [TRef(RClos(a)), TRef(r)] if (!r.match(RClos(_)) && hasStruct(a)):
 				structFail('a function taking or returning a struct value cannot become ' + (r == RAny ? "Dynamic" : "another type") + ' (call it directly)');
@@ -1053,6 +1053,10 @@ class FnLower {
 				return ELocal(r);
 			case _:
 		}
+		// (a hxmc.Value's word from one that may hold a number's box: decoded,
+		// inline and without allocating; from a class's, an enum's... reference
+		// as it is: none is a box)
+		if (valueConversion(from, to)) return x.match(ENull(_)) ? ENull(to) : temp(to, EUntag(to, x));
 		var fr = Ir.repr(from), tr = Ir.repr(to);
 		if (fr == tr) return x;
 		// a type parameter's value (a tagged word, hxmc.rt.Tagged): an Int's
@@ -1110,7 +1114,7 @@ class FnLower {
 	// the type of the values of a NativeArray's elements: a byte's an Int, a
 	// Null<Int>'s or Null<Float>'s a box (Dynamic: the storage holds references)
 	static function elemValue(elem:Ty):Ty
-		return elem == TU8 ? TI32 : elem.match(TRef(RTag)) ? elem : Ir.isWord(elem) ? TRef(RAny) : elem;
+		return elem == TU8 ? TI32 : elem.match(TRef(RVal)) ? elem : Ir.isWord(elem) ? TRef(RAny) : elem;
 
 	// the suffix of the typed accesses of a NativeArray (MirBuild), by nativeKind
 	static final NATIVE_SUFFIX = ["p", "i", "f", "l", "b", "u"];
@@ -1172,7 +1176,7 @@ class FnLower {
 			case TF64: temp(TRef(RStr), ECallHost("hx_str_of_float", vector(x), TRef(RStr)));
 			case TI64: temp(TRef(RStr), ECallHost("hx_str_of_i64", vector(x), TRef(RStr)));
 			case TBool: temp(TRef(RStr), ECallHost("hx_str_of_bool", vector(x), TRef(RStr)));
-			case TStruct(_) | TRef(RTag | RNull(TI32 | TF64)): toStr(coerce(x, t, TRef(RAny)), TRef(RAny));
+			case TStruct(_) | TRef(RTag | RVal | RNull(TI32 | TF64)): toStr(coerce(x, t, TRef(RAny)), TRef(RAny));
 			case _: temp(TRef(RStr), ECallHost("hx_std_string", vector(x), TRef(RStr)));
 		}
 	}
@@ -1604,9 +1608,15 @@ class FnLower {
 			case _: false;
 		}
 
+	// a reference that may be a number's box (or a word that may hold one)
+	// taken as a hxmc.Value, which holds the number's word (coerce)
+	static function valueConversion(from:Ty, to:Ty):Bool
+		return to.match(TRef(RVal)) && Ir.isRef(from) && !from.match(TRef(RVal)) && !concreteRef(from);
+
 	// a conversion between two references that is not a cast (coerce)
 	static function refConversion(from:Ty, to:Ty):Bool
-		return closureConversion(from, to) || nativeConversion(from, to);
+		return closureConversion(from, to) || nativeConversion(from, to) || valueConversion(from, to)
+			|| from.match(TRef(RNativeArr(TRef(RVal)))) != to.match(TRef(RNativeArr(TRef(RVal)))); // (refused: coerce)
 
 	function coerceRhs(x:Ex, from:Ty, to:Ty):Ex {
 		if (Ir.repr(from) == Ir.repr(to) && !refConversion(from, to)) return x;
@@ -2926,7 +2936,7 @@ class FnLower {
 					case "ofRef": TRef(RAny);
 					case n: return fail("hxmc.Value." + n + ": not a constructor", e);
 				};
-				return coerce(coerce(coerce(value(cargs[0]), tyOf(cargs[0]), t), t, TRef(RTag)), TRef(RTag), rt);
+				return coerce(coerce(coerce(value(cargs[0]), tyOf(cargs[0]), t), t, TRef(RVal)), TRef(RVal), rt);
 			// a selector literal (hxmc.objc.Selector.of)
 			case TField(_, FStatic({clKind: KAbstractImpl(a)}, cf)) if (cf.cfName == "of" && a.aPath.name == "Selector" && a.aPath.pack.join(".") == "hxmc.objc"):
 				var name = switch strip(cargs[0]).eexpr {
@@ -3080,7 +3090,7 @@ class FnLower {
 			// the runtime's memmove of 8-byte elements of one kind (references'
 			// storage), the one place a word array passes as Dynamic (coerce)
 			case TField(_, FStatic(c, cf)) if (cf.cfName == "move" && c.clPath.name == "NArray" && c.clPath.pack.join(".") == "hxmc.rt" && cargs.length == 5
-				&& tyOf(cargs[0]).match(TRef(RNativeArr(TRef(RTag)))) && tyOf(cargs[2]).match(TRef(RNativeArr(TRef(RTag))))):
+				&& tyOf(cargs[0]).match(TRef(RNativeArr(TRef(RVal)))) && tyOf(cargs[2]).match(TRef(RNativeArr(TRef(RVal))))):
 				var fn = l.staticFunc(c, cf);
 				var xs = operands(cargs);
 				var tys = callTys(fn);
@@ -3426,7 +3436,7 @@ class FnLower {
 			case "hxmc_unsafe_Mem_wordBits" if (cargs.length == 1):
 				coerce(ECallHost(name, vector(coerce(value(cargs[0]), tyOf(cargs[0]), TRef(RTag))), TI64), TI64, tyOf(e));
 			case "hxmc_unsafe_Mem_bitsWord" if (cargs.length == 1):
-				coerce(ECallHost(name, vector(coerce(value(cargs[0]), tyOf(cargs[0]), TI64)), TRef(RTag)), TRef(RTag), tyOf(e));
+				(Ir.isWord(tyOf(e)) ? ECallHost(name, vector(coerce(value(cargs[0]), tyOf(cargs[0]), TI64)), tyOf(e)) : fail("Mem.bitsWord: a word's type wanted", e));
 			case "Std_int" if (cargs.length == 1):
 				var mm = intMinMax(cargs[0]);
 				if (mm != null) return coerce(mm, TI32, tyOf(e));

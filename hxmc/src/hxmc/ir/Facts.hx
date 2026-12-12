@@ -1201,6 +1201,8 @@ class GcPoints {
 			// (a no-GC function that enters a safe region, f.blocks: another
 			// thread may collect meanwhile, as at rt_blocking_enter below)
 			case ECall(f, _) if (f.noGc && !f.blocks): 0;
+			// (a hxmc.Value's word: a box's number decoded, no allocation)
+			case EUntag(TRef(RVal), _): 0;
 			case ECall(_) | ECallDispatch(_) | ECallClos(_) | ECallAnon(_) | EBox(_) | EUntag(TRef(_), _) | EAnonGet(_) | EArrGet(TRef(RAny | RTag), _, _) | EArrGetU(TRef(RAny | RTag), _, _): 1;
 			// (a NativeArray literal: its elements stored after the allocation, MirBuild)
 			case ECallHost("hxmc_narray_lit", _, _): 2;

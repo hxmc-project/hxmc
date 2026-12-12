@@ -109,7 +109,8 @@ class Effects {
 			case NullCheck | GetField | FieldAddr | EnumTag | TypeTest | ArrayLength | NArrayLength | NArrayGet | InitField | Tag | SetField | NArraySet | ArrayInit
 				| NArrayInit | RefStore:
 				false;
-			case Untag: i.info.t.match(TRef(_));
+			// (to a hxmc.Value: a box's number decoded, no allocation)
+			case Untag: i.info.t.match(TRef(_)) && !i.info.t.match(TRef(RVal));
 			case ArrayGet: Opt.ptrElem(i.info.t) && !i.info.prechecked;
 			case ArraySet if (i.info.prechecked && !Opt.ptrElem(i.info.t)): false;
 			// (in the hit block of its test: no slow path)

@@ -733,6 +733,38 @@ class MemLower extends MirWriter {
 	// plus 2^49 (NaN canonical), an Int under the prefix 0xFFFF
 
 	// the word of an Int or Float (no branch: a NaN's word chosen by a mask)
+	// a hxmc.Value's word of a word or reference that may be a number's box
+	// (Dynamic, a type parameter's): an Int's or a Float's box decoded to
+	// its word (a box is never written: constant loads), anything else as it
+	// is; inline, no allocation (docs/plans/value.md)
+	function valueOf(w:Int, nested:Bool):Int {
+		var res = newVar(I64);
+		writeVar(res, cur, w);
+		var join = nested ? newBlock() : joinBlock(), ref = newBlock(), notInt = newBlock(), isInt = newBlock(), isFloat = newBlock();
+		isInt.cold = true;
+		isFloat.cold = true;
+		// (a reference but null: w - 1 below 2^49 - 1, unsigned)
+		br(cmp(CULt, op2(Sub, I64, w, lconst32(1)), lconst(-1, 0x1FFFF)), ref, join);
+		seal(ref);
+		cur = ref;
+		var ti = tindex(w);
+		br(cmp(CEq, ti, iconst(Abi.T_BOXINT)), isInt, notInt);
+		seal(isInt);
+		seal(notInt);
+		cur = isInt;
+		writeVar(res, cur, tagFrom(TI32, loadM(Opt.MConst, I32, 4, w, 0)));
+		jmp(join);
+		cur = notInt;
+		br(cmp(CEq, ti, iconst(Abi.T_BOXFLOAT)), isFloat, join);
+		seal(isFloat);
+		cur = isFloat;
+		writeVar(res, cur, tagFrom(TF64, loadM(Opt.MConst, F64, 8, w, 0)));
+		jmp(join);
+		seal(join);
+		cur = join;
+		return readVar(res, cur);
+	}
+
 	function tagFrom(t:Ty, v:Int):Int
 		return switch t {
 			case TI32: op2(Or, I64, op1(ZExt, I64, v), lconst(0, 0xFFFF0000));
@@ -749,6 +781,7 @@ class MemLower extends MirWriter {
 	// (nested: within another operation's lowering, whose continuation is not
 	// this one's: callAnon's result)
 	function untagTo(t:Ty, w:Int, nested = false):Int {
+		if (t.match(TRef(RVal))) return valueOf(w, nested);
 		var ty = Ir.isRef(t) ? I64 : MirBuild.mty(t);
 		var res = newVar(ty);
 		var join = nested ? newBlock() : joinBlock();

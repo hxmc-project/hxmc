@@ -49,6 +49,11 @@ import core.ds.VectorTools.vector;
 	// other types by FnLower.coerce (ETag, EUntag), never read as a reference
 	// as it is (hxmc.ir.TagCheck)
 	RTag;
+	// a hxmc.Value: the same word (docs/plans/value.md), but a number is
+	// always encoded, never a box: a word that may hold a box (Dynamic, a type
+	// parameter's, a Null<Int>'s) has a box of a number decoded on its way in
+	// (FnLower.coerce: EUntag to RVal, MemLower.untagTo)
+	RVal;
 	RType; // Class<T> / Enum<T>: a runtime type descriptor
 	RNative(path:String); // instance of an extern class, implemented by the runtime
 }
@@ -648,7 +653,7 @@ class Ir {
 			case TI64: "l";
 			case TId: "l"; // (an i64: the same signatures and kinds)
 			case TVoid: "v";
-			case TRef(RTag | RNull(TI32 | TF64)): "t";
+			case TRef(RTag | RVal | RNull(TI32 | TF64)): "t";
 			case TRef(_): "p";
 			case TStruct(_): "s";
 		}
@@ -660,7 +665,7 @@ class Ir {
 	// Null<Int>'s or Null<Float>'s, which share the representation (null is
 	// 0, a number encoded) while their type keeps the number's semantics
 	public static function isWord(t:Ty):Bool
-		return t.match(TRef(RTag | RNull(TI32 | TF64)));
+		return t.match(TRef(RTag | RVal | RNull(TI32 | TF64)));
 
 	public static function isScalar(t:Ty):Bool
 		return t == TI32 || t == TBool || t == TF64 || t == TI64 || t == TId;

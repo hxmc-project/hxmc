@@ -145,9 +145,9 @@ class TagCheck {
 	static function wordArg(n:String, args:Vector<Ex>, t:Ty, i:Int):Bool
 		return switch n {
 			case "hx_tag_eq" | "hxmc_unsafe_Mem_wordBits": true;
-			// (a NativeArray<hxmc.Value>'s elements: Lower.isValue)
-			case "hxmc_narray_set_p": i == 2 && Ir.typeOf(args[0]).match(TRef(RNativeArr(TRef(RTag))));
-			case "hxmc_narray_lit": i > 0 && t.match(TRef(RNativeArr(TRef(RTag))));
+			// (a NativeArray<hxmc.Value>'s elements: Lower.lowerTy)
+			case "hxmc_narray_set_p": i == 2 && Ir.typeOf(args[0]).match(TRef(RNativeArr(TRef(RVal))));
+			case "hxmc_narray_lit": i > 0 && t.match(TRef(RNativeArr(TRef(RVal))));
 			case _: false;
 		}
 

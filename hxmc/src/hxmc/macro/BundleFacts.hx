@@ -25,7 +25,7 @@ class BundleFacts {
 			case TBool: "b";
 			case TF64: "f";
 			case TI64: "l";
-			case TRef(RTag | RNull(TI32 | TF64)): "t"; // (a tagged word, Ir.isWord: a field's kind; a reference's slot, slotChar)
+			case TRef(RTag | RVal | RNull(TI32 | TF64)): "t"; // (a tagged word, Ir.isWord: a field's kind; a reference's slot, slotChar)
 			case _: "p";
 		};
 

@@ -574,6 +574,7 @@ class MFunc {
 					case RAnon: "anon";
 					case RAny: "Dynamic";
 					case RTag: "T";
+					case RVal: "V";
 					case RType: "type";
 					case RNative(p): p;
 				}

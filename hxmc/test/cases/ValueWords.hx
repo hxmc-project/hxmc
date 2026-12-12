@@ -82,7 +82,21 @@ class ValueWords {
 		check("ofDynamic of a Float's box", Value.ofDynamic((2.5 : Dynamic)).isFloat() && Value.ofDynamic((2.5 : Dynamic)).floatValue() == 2.5);
 		check("ofDynamic of a whole Float's box", Value.ofDynamic((2.0 : Dynamic)).isFloat());
 		check("ofDynamic of a String", Value.ofDynamic(("x" : Dynamic)).isRef());
-		check("ofRef keeps a box", Value.ofRef((2.5 : Dynamic)).isRef() && Value.ofRef((2.5 : Dynamic)).toFloat() == 2.5);
+		check("ofRef of a box", Value.ofRef((2.5 : Dynamic)).isFloat() && Value.ofRef((2.5 : Dynamic)).floatValue() == 2.5);
+		// a number reaching a Value from storage that holds Dynamic is a word
+		// again (a box decoded): a cast, an Array<Value>, a Map, a type parameter
+		var dyn:Dynamic = 2.5;
+		var cv:Value = cast dyn;
+		check("a cast from Dynamic", cv.isFloat() && cv.floatValue() == 2.5);
+		var arr:Array<Value> = [Value.ofInt(1), Value.ofFloat(2.5), Value.ofRef("a")];
+		arr.push(Value.ofInt(100000));
+		check("an Array<Value>", arr[0].isInt() && arr[1].isFloat() && arr[2].isRef() && arr.pop().isInt() && arr.length == 3);
+		var m = new Map<String, Value>();
+		m.set("f", Value.ofFloat(1.5));
+		m.set("i", Value.ofInt(-7));
+		check("a Map<String, Value>", m.get("f").isFloat() && m.get("i").isInt() && m.get("i").intValue() == -7 && m.get("none").isNull());
+		var tv:Value = cast id((7 : Dynamic));
+		check("a type parameter's box", tv.isInt() && tv.intValue() == 7);
 		check("toDynamic", Std.string(Value.ofInt(3).toDynamic()) == "3" && Std.string(Value.ofFloat(0.5).toDynamic()) == "0.5"
 			&& Std.isOfType(Value.ofFloat(0.5).toDynamic(), Float));
 		check("Std.isOfType of a Value", Std.isOfType(Value.ofInt(3), Int) && Std.isOfType(Value.ofFloat(3.5), Float) && Std.isOfType(Value.ofRef("s"), String));

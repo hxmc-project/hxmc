@@ -49,19 +49,15 @@ import hxmc.unsafe.Mem;
 	/** The word of a Bool: its static box, a reference. **/
 	public static function ofBool(v:Bool):Value;
 
-	/** A reference as it is (a number's box stays a reference: `ofDynamic`). **/
+	/**
+		The value of a reference: an Int's or a Float's box (from Dynamic) as the
+		number's word, any other reference as it is.
+	**/
 	public static function ofRef(v:Dynamic):Value;
 
-	/**
-		The value of a Dynamic: an Int's or a Float's box as the number's word,
-		any other reference as it is.
-	**/
+	/** The value of a Dynamic: as `ofRef`. **/
 	public static inline function ofDynamic(v:Dynamic):Value
-		return Std.isOfType(v, Float) ? ofBox(v) : ofRef(v);
-
-	// (a box of either number, out of line)
-	static function ofBox(v:Dynamic):Value
-		return hxmc.Native.typeKind(v) == 1 ? ofInt(v) : ofFloat(v);
+		return ofRef(v);
 
 	/** Whether the word is an Int's. **/
 	public inline function isInt():Bool

@@ -768,7 +768,7 @@ class Lower {
 					case "UInt" if (isStd): TI32;
 					case "I64" if (a.aPath.pack.join(".") == "hxmc"): TI64;
 					// a tagged word, as a type parameter's value (docs/plans/value.md)
-					case "Value" if (a.aPath.pack.join(".") == "hxmc"): TRef(RTag);
+					case "Value" if (a.aPath.pack.join(".") == "hxmc"): TRef(RVal);
 					// an Objective-C block (ObjC): an id
 					case "Block" if (a.aPath.pack.join(".") == "hxmc.objc"): TId;
 					// in macro mode (Mir macros, hxmc.interp.MirMacros): the compiler's position, opaque
@@ -792,7 +792,7 @@ class Lower {
 						else if (isCore(c, "Array")) TRef(RArr(stored(ty(params[0]))));
 						// (Null<Int>'s kept: a view of its own, checked against Int's, rt/NArray;
 						// its elements boxed, FnLower.elemValue)
-						else if (isNativeArray(c)) TRef(RNativeArr(isByte(params[0]) ? TU8 : isValue(params[0]) ? TRef(RTag) : (Ir.isWord(ty(params[0])) && !ty(params[0]).match(TRef(RTag)) ? ty(params[0]) : stored(ty(params[0])))));
+						else if (isNativeArray(c)) TRef(RNativeArr(isByte(params[0]) ? TU8 : ty(params[0]).match(TRef(RVal)) ? TRef(RVal) : (Ir.isWord(ty(params[0])) && !ty(params[0]).match(TRef(RTag)) ? ty(params[0]) : stored(ty(params[0])))));
 						else if (CInterop.isStruct(c)) {
 							var n = core.Globals.sTypePath(c.clPath);
 							structClasses.set(n, c);
@@ -934,17 +934,6 @@ class Lower {
 		return ci;
 	}
 
-	// whether t is hxmc.Value, or an abstract over it (not a type parameter):
-	// a NativeArray of it holds the words themselves (RNativeArr(TRef(RTag)),
-	// which a type parameter's is not: stored)
-	public static function isValue(t:T):Bool
-		return switch TFunctions.followWithoutNull(t) {
-			case TAbstract(a, _) if (a.aPath.name == "Value" && a.aPath.pack.join(".") == "hxmc"): true;
-			case TAbstract(a, params) if (a.aPath.pack.length > 0 || !core.Meta.has(CoreType, a.aMeta)):
-				!core.Meta.has(CoreType, a.aMeta) && isValue(core.Abstract.getUnderlyingType(a, params));
-			case _: false;
-		}
-
 	// t, or the reference to its box for a struct
 	public function boxed(t:Ty):Ty
 		return switch t {
@@ -958,7 +947,7 @@ class Lower {
 	// parameter's value as Dynamic (no such storage holds a tagged word)
 	function stored(t:Ty):Ty
 		return switch t {
-			case TRef(RTag | RNull(TI32 | TF64)): TRef(RAny);
+			case TRef(RTag | RVal | RNull(TI32 | TF64)): TRef(RAny);
 			case _: boxed(t);
 		}
 

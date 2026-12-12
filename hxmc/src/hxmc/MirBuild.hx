@@ -1081,6 +1081,8 @@ class MirBuild extends MirWriter {
 	function untagTo(t:Ty, v:Int):Int {
 		var i = info();
 		i.t = t;
+		// (as a hxmc.Value: a box's number decoded, no GC point)
+		if (t.match(TRef(RVal))) return obj(Untag, I64, i, v).id;
 		// (as Dynamic: a GC point on the slow path only, which a cold site's
 		// references are rooted around, Roots)
 		if (Ir.isRef(t)) {
