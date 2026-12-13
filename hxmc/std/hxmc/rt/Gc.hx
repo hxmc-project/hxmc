@@ -206,6 +206,26 @@ class Gc {
 	@:hxmc.threadLocal("rt_cstack_hi") static var cstackHi:Ptr;
 
 	@:hxmc.export("rt_globals") static var globals:Ptr;
+	// root ranges a program registered (addRootRange): base and count cell
+	static inline var MAX_RANGES = 8;
+	static var ranges:Ptr;
+	static var nranges = 0;
+
+	// The words [base, base + 8 * count) are roots of the collector, as the
+	// globals are, where count is the 64-bit word at countAt, read at each
+	// collection: a range grows by its count alone, and only what it uses is
+	// scanned. For a program's own tables of references that its compiled code
+	// addresses directly (a JIT's constants and inline caches). A word that is
+	// not a reference into the heap is left as it is. No write barrier: the
+	// whole range is scanned by every collection. Called before any thread
+	// starts; at most 8 ranges.
+	@:hxmc.unsafe public static function addRootRange(base:Ptr, countAt:Ptr) {
+		if (nranges == MAX_RANGES) die("too many root ranges (Gc.addRootRange)\n");
+		if (ranges.isNull()) ranges = LibC.malloc(16 * MAX_RANGES);
+		Mem.setPtr(ranges, 16 * nranges, base);
+		Mem.setPtr(ranges, 16 * nranges + 8, countAt);
+		nranges++;
+	}
 	static var nglobals:Int;
 	// the table's room: a Mir host (a compiler that loads code, Mem.mirHost)
 	// has spare slots for the globals of what it loads (macro.Loader), taken
@@ -1029,6 +1049,13 @@ class Gc {
 		for (i in 0...nglobals) {
 			var v = Mem.getPtr(globals, 8 * i);
 			if (!v.isNull()) Mem.setPtr(globals, 8 * i, fwdAs(v, root));
+		}
+		for (r in 0...nranges) {
+			var base = Mem.getPtr(ranges, 16 * r), n = Mem.getI64(Mem.getPtr(ranges, 16 * r + 8), 0).toInt();
+			for (i in 0...n) {
+				var v = Mem.getPtr(base, 8 * i);
+				if (!v.isNull()) Mem.setPtr(base, 8 * i, fwdAs(v, root));
+			}
 		}
 		if (!me.value.exn.isNull()) me.value.exn = fwdAs(me.value.exn, root);
 		for (i in 0...nfinals)
