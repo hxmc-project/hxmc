@@ -353,6 +353,7 @@ class IselBase {
 			if (pendingBase) tlsBaseCall();
 			flush();
 		}
+		placeEdges();
 		// successor edges (for liveness), including the critical-edge blocks added on the way
 		for (l in f.blocks) {
 			l.succs = [];
@@ -414,14 +415,57 @@ class IselBase {
 		if (folded[v]) materialize(m.vals[v], d) else mov(d, reg(v), 8);
 	}
 
+	var edgeBlocks:Array<LBlock> = []; // the critical-edge blocks added, in order
+	var edgeFrom:Array<LBlock> = []; // and the block each leaves
+
+	// Each critical-edge block laid out right after the block it leaves,
+	// rather than after the function (blocks end in explicit jumps, those
+	// to the next block dropped when emitted): the values its phi copies read
+	// stay live to there, and at the end they all reached across the whole
+	// function, a function with many joins spending most of register
+	// allocation on them. (A cold one from a hot block stays at the end.)
+	function placeEdges() {
+		var ne = edgeBlocks.length;
+		if (ne == 0) return;
+		var after = new haxe.ds.ObjectMap<LBlock, Array<LBlock>>();
+		var tail = [];
+		for (k in 0...ne) {
+			var e = edgeBlocks[k], b = edgeFrom[k];
+			if (e.cold && !b.cold) {
+				tail.push(e);
+				continue;
+			}
+			var l = after.get(b);
+			if (l == null) after.set(b, l = []);
+			l.push(e);
+		}
+		var nl = f.blocks.length - ne;
+		var order = [];
+		for (bi in 0...nl) {
+			var b = f.blocks[bi];
+			order.push(b);
+			var l = after.get(b);
+			if (l != null) for (e in l) order.push(e);
+		}
+		for (e in tail) order.push(e);
+		for (k in 0...order.length) {
+			f.blocks[k] = order[k];
+			order[k].id = k;
+		}
+		edgeBlocks = [];
+		edgeFrom = [];
+	}
+
 	// a branch from Mir block b to `to`: through an edge block when the edge is critical
 	function edgeTarget(b:MBlock, to:MBlock):LBlock {
 		if (!(to.ins.length > 0 && to.ins[0].op == Phi)) return lb[to.id];
 		flush();
 		var e = new LBlock(f.blocks.length);
-		e.cold = lb[to.id].cold;
+		e.cold = lb[to.id].cold || cur.cold; // (run only on its way: cold as either end)
 		e.loopDepth = lb[to.id].loopDepth;
 		f.blocks.push(e);
+		edgeBlocks.push(e);
+		edgeFrom.push(cur);
 		var saved = cur;
 		cur = e;
 		phiCopies(b, to);

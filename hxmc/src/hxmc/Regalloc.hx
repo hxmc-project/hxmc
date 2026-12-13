@@ -99,6 +99,11 @@ class Scratch {
 	public var mTo:Array<Int> = [];
 	public var mOwn:Array<Int> = [];
 	public var seen:Array<Int> = [];
+	public var hotN:Array<Int> = [];
+	public var hotEnd:Array<Int> = [];
+	public var segBlock:Array<Int> = [];
+	public var zoneN:Array<Int> = [];
+	public var zone:Array<Array<Int>> = [];
 	public var conflicts:Array<Int> = [];
 	public var weight:Array<Float> = [];
 	// per physical register: whether a call leaves its result there; 1 for
@@ -505,6 +510,59 @@ class Regalloc {
 				end[r] = segTo[segFrom.length - 1];
 			}
 		}
+		// the slow paths laid out last (the cold zone): each interval's ranges
+		// there are kept by block (zone), the others in its register's list
+		// (a register's list kept sorted by position moved every range after
+		// an insertion: nearly every value has a range in some slow path (a
+		// deoptimizing exit reads it), and each insertion before them moved
+		// them all)
+		zb0 = nb;
+		while (zb0 > 0 && blocks[zb0 - 1].cold)
+			zb0--;
+		coldFrom = zb0 < nb ? blocks[zb0].from : pos;
+		hotN = Scratch.fill(s.hotN, n, 0);
+		hotEnd = Scratch.fill(s.hotEnd, n, -1);
+		zoneN = Scratch.fill(s.zoneN, n, 0);
+		for (r in NPHYS...n) {
+			var j = segAt[r], k = j, je = j + segN[r];
+			while (k < je && segFrom[k] < coldFrom)
+				k++;
+			hotN[r] = k - j;
+			if (k > j) hotEnd[r] = segTo[k - 1];
+			// (a range reaching into the zone from before it, adjacent blocks'
+			// ranges merged, is in both)
+			zoneN[r] = k > j && segTo[k - 1] >= coldFrom ? je - k + 1 : je - k;
+		}
+		// per range in the cold zone: the block it starts in
+		segBlock = s.segBlock;
+		segBlock.resize(segFrom.length);
+		if (zb0 < nb) {
+			var bi = zb0;
+			for (r in NPHYS...n) {
+				var j = segAt[r];
+				for (k in j + segN[r] - zoneN[r]...j + segN[r]) {
+					var x = segFrom[k];
+					if (x < coldFrom) x = coldFrom;
+					// (a register's ranges ascend: from its first one's block on)
+					if (k == j + segN[r] - zoneN[r]) {
+						var lo = zb0, hi = nb;
+						while (hi - lo > 1) {
+							var mid = (lo + hi) >> 1;
+							if (blocks[mid].from <= x) lo = mid else hi = mid;
+						}
+						bi = lo;
+					}
+					while (bi + 1 < nb && blocks[bi + 1].from <= x)
+						bi++;
+					segBlock[k] = bi;
+				}
+			}
+		}
+		zone = s.zone;
+		while (zone.length < nb - zb0)
+			zone.push([]);
+		for (z in 0...nb - zb0)
+			zone[z].resize(0);
 		// the values passing through each slow-path block (ptVal[ptAt[b]...ptAt[b + 1]])
 		var ptAt = Scratch.fill(s.ptAt, nb + 1, 0);
 		for (bi in ptB)
@@ -649,6 +707,7 @@ class Regalloc {
 					assigned[a] = -1;
 					spilled.push(a);
 					seen[a] = -2; // evicted: its ranges leave the register
+					zoneRemove(a);
 				}
 				// (the ranges ending before r starts are never asked about
 				// again: those of the evicted intervals stay, unseen)
@@ -729,24 +788,107 @@ class Regalloc {
 	// range of an interval given it overlaps r's
 	function free(c:Int, r:Int):Bool {
 		if (fixedOverlapSegs(c, r)) return false;
-		var j = segAt[r];
+		return hotFree(c, r) && !zoneClash(c, r, -1, null, null);
+	}
+
+	function hotFree(c:Int, r:Int):Bool {
+		var j = segAt[r], jn = hotN[r];
+		if (jn == 0) return true;
 		var pd = s.oPend[c];
 		if (pd.length > 0) {
 			var rs = segFrom[j];
 			for (a in pd)
-				if (end[a] >= rs && overlaps(a, r)) return false;
+				if (hotEnd[a] >= rs && overlaps(a, r)) return false;
 		}
 		var of = s.oFrom[c], ot = s.oTo[c];
 		var no = of.length;
 		if (no == 0) return true;
 		// common: everything there ends before r starts
 		if (ot[no - 1] < segFrom[j]) return true;
-		for (k in j...j + segN[r]) {
+		for (k in j...j + jn) {
 			var x = segFrom[k], y = segTo[k];
 			var i = firstEnding(ot, x);
 			if (i < no && of[i] <= y) return false;
 		}
 		return true;
+	}
+
+	var zb0 = 0; // the first block of the cold zone
+	var coldFrom = 0; // its first position
+	var hotN:Array<Int>; // per interval: its ranges before the cold zone
+	var hotEnd:Array<Int>; // and where the last of them ends (-1: none)
+	var zone:Array<Array<Int>>; // per cold-zone block: the ranges there (from, to, owner)
+	var segBlock:Array<Int>; // per range in the cold zone: the block it starts in
+	var zoneN:Array<Int>; // per interval: its ranges in the cold zone (the last ones)
+
+	// whether a range of r in the cold zone overlaps one of an interval given
+	// c; with out, those intervals added to it instead (stamped st in seen)
+	function zoneClash(c:Int, r:Int, st:Int, seen:Array<Int>, out:Array<Int>):Bool {
+		var j = segAt[r];
+		var blocks = f.blocks, nb = blocks.length;
+		var found = false;
+		for (k in j + segN[r] - zoneN[r]...j + segN[r]) {
+			var x = segFrom[k], y = segTo[k];
+			var bi = segBlock[k];
+			while (bi < nb && blocks[bi].from <= y) {
+				var l = zone[bi - zb0];
+				var t = 0;
+				while (t < l.length) {
+					var a = l[t + 2];
+					if (assigned[a] == c && l[t] <= y && l[t + 1] >= x) {
+						if (out == null) return true;
+						if (seen[a] != st) {
+							seen[a] = st;
+							out.push(a);
+						}
+						found = true;
+					}
+					t += 3;
+				}
+				bi++;
+			}
+		}
+		return found;
+	}
+
+	function zoneAdd(r:Int) {
+		var j = segAt[r];
+		var blocks = f.blocks, nb = blocks.length;
+		for (k in j + segN[r] - zoneN[r]...j + segN[r]) {
+			var x = segFrom[k], y = segTo[k];
+			var bi = segBlock[k];
+			while (bi < nb && blocks[bi].from <= y) {
+				var l = zone[bi - zb0];
+				l.push(x);
+				l.push(y);
+				l.push(r);
+				bi++;
+			}
+		}
+	}
+
+	function zoneRemove(r:Int) {
+		var j = segAt[r];
+		var blocks = f.blocks, nb = blocks.length;
+		for (k in j + segN[r] - zoneN[r]...j + segN[r]) {
+			var x = segFrom[k], y = segTo[k];
+			var bi = segBlock[k];
+			while (bi < nb && blocks[bi].from <= y) {
+				var l = zone[bi - zb0];
+				var w = 0, t = 0;
+				while (t < l.length) {
+					if (l[t + 2] != r) {
+						l[w] = l[t];
+						l[w + 1] = l[t + 1];
+						l[w + 2] = l[t + 2];
+						w += 3;
+					}
+					t += 3;
+				}
+				l.resize(w);
+				bi++;
+			}
+		}
 	}
 
 	// the intervals given physical register c that overlap r, into out
@@ -758,13 +900,15 @@ class Regalloc {
 		var of = s.oFrom[c], ot = s.oTo[c], oo = s.oOwn[c];
 		var no = of.length;
 		var j = segAt[r];
+		zoneClash(c, r, st, seen, out);
+		if (hotN[r] == 0) return;
 		var rs = segFrom[j];
 		for (a in s.oPend[c])
-			if (end[a] >= rs && seen[a] != st && overlaps(a, r)) {
+			if (hotEnd[a] >= rs && seen[a] != st && overlaps(a, r)) {
 				seen[a] = st;
 				out.push(a);
 			}
-		for (k in j...j + segN[r]) {
+		for (k in j...j + hotN[r]) {
 			var x = segFrom[k], y = segTo[k];
 			var i = firstEnding(ot, x);
 			while (i < no && of[i] <= y) {
@@ -786,8 +930,10 @@ class Regalloc {
 	static inline var PEND = 16;
 
 	function occupy(c:Int, r:Int) {
+		zoneAdd(r);
+		if (hotN[r] == 0) return;
 		var of = s.oFrom[c], ot = s.oTo[c], oo = s.oOwn[c];
-		var j = segAt[r], je = j + segN[r];
+		var j = segAt[r], je = j + hotN[r];
 		var no = of.length;
 		var pd = s.oPend[c];
 		var x0 = segFrom[j];
@@ -803,7 +949,7 @@ class Regalloc {
 		// again (later queries start later): dropped
 		var k = 0;
 		for (a in pd)
-			if (end[a] >= x0) pd[k++] = a;
+			if (hotEnd[a] >= x0) pd[k++] = a;
 		pd.resize(k);
 		pd.push(r);
 		if (pd.length < PEND) return;
@@ -813,7 +959,7 @@ class Regalloc {
 		po.resize(0);
 		idx.resize(0);
 		for (a in pd)
-			for (q in segAt[a]...segAt[a] + segN[a]) {
+			for (q in segAt[a]...segAt[a] + hotN[a]) {
 				idx.push(ps.length);
 				ps.push(q);
 				po.push(a);
@@ -868,19 +1014,32 @@ class Regalloc {
 	// whether intervals a and r overlap (r starts after a: a's ranges that
 	// end before r starts are skipped by a binary search)
 	function overlaps(a:Int, r:Int):Bool {
-		var i = segAt[a], ie = i + segN[a], j = segAt[r], je = j + segN[r];
-		var rs = segFrom[j];
-		if (ie - i > 4) {
-			var hi = ie;
-			while (i < hi) {
-				var mid = (i + hi) >> 1;
-				if (segTo[mid] < rs) i = mid + 1 else hi = mid;
-			}
-		}
+		var i = segAt[a], ie = i + hotN[a], j = segAt[r], je = j + hotN[r];
+		// (each side skips the other's ranges ending before its current one
+		// by galloping: an interpreter loop's values have thousands of ranges,
+		// cut by its slow paths, and a range-by-range walk dominated
+		// allocation)
 		while (i < ie && j < je) {
-			if (segTo[i] < segFrom[j]) i++ else if (segTo[j] < segFrom[i]) j++ else return true;
+			if (segTo[i] < segFrom[j]) i = skipTo(i + 1, ie, segFrom[j]) else if (segTo[j] < segFrom[i]) j = skipTo(j + 1, je, segFrom[i]) else return true;
 		}
 		return false;
+	}
+
+	// the first range in lo...hi ending at or after x (hi: none), galloping
+	inline function skipTo(lo:Int, hi:Int, x:Int):Int {
+		var step = 1;
+		var b = lo;
+		while (b < hi && segTo[b] < x) {
+			lo = b + 1;
+			b += step;
+			step <<= 1;
+		}
+		if (b > hi) b = hi;
+		while (lo < b) {
+			var mid = (lo + b) >> 1;
+			if (segTo[mid] < x) lo = mid + 1 else b = mid;
+		}
+		return lo;
 	}
 
 	function fixedOverlapSegs(c:Int, r:Int):Bool {
