@@ -2721,8 +2721,12 @@ class Gc {
 				p = seen;
 			}
 		} else {
-			while (!youngRoom(bytes, raw))
+			while (!youngRoom(bytes, raw)) {
 				collectFor(false, 0); // (room already: another thread collected meanwhile)
+				// (the collection may have shrunk the nursery, below the object
+				// even: no other would make room, and the loop would never end)
+				if ((bytes : I64) > (minorSize >> 2)) return allocNow(header, bytes, raw);
+			}
 			p = yptr;
 			yptr = p.add(bytes);
 			Mem.setI64(p, 0, header);
