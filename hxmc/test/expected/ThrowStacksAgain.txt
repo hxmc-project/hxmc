@@ -1,0 +1,18 @@
+exit 0
+fail:21 < two:31 < main:61
+fail:21 < fail:18 < two:32 < main:61
+fail:21 < nested:37 < main:62
+fail:21 < fail:18 < fail:18 < one:44 < main:63
+fail:21 < fail:18 < deeper:50 < main:64
+fail:21 < fail:18 < fail:18 < one:44 < main:65
+fail:21 < two:31 < main:66
+fail:21 < fail:18 < two:32 < main:66
+loop:57 < main:67
+loop:57 < main:67
+loop:57 < main:67
+fail:21 < fail:18 < loop:57 < main:67
+fail:21 < fail:18 < loop:57 < main:67
+fail:21 < fail:18 < loop:57 < main:67
+fail:21 < loop:57 < main:67
+fail:21 < loop:57 < main:67
+fail:21 < loop:57 < main:67
