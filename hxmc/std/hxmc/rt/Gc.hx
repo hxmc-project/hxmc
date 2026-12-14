@@ -2513,6 +2513,13 @@ class Gc {
 				if (releasePages && !poison && youngStart.ult(youngDirty)) {
 					if (Os.decommit(youngStart, youngDirty.diff(youngStart))) youngDirty = youngStart;
 				}
+				// (and what a parallel copy faulted in past what survived, which
+				// majorCollect keeps up to the limit for the next promotions)
+				if (releasePages && oldPtr.ult(popEnd)) {
+					var x = oldPtr.toI64() + ((2 << 20) - 1);
+					var e = Ptr.ofI64(x - (x & ((2 << 20) - 1)));
+					if (e.ult(popEnd) && Os.decommit(e, popEnd.diff(e))) popEnd = e;
+				}
 			}
 		} else {
 			var before = oldPtr;

@@ -28,6 +28,10 @@ class GcReleaseNursery {
 	static var garbage:Array<Holder>;
 
 	static function main() {
+		// what the process holds besides the heap: under --mir-run, the
+		// compiler's code and its collector's threads
+		hxmc.NativeGc.collect(true);
+		var base = used() - hxmc.GcStats.liveBytes();
 		fill();
 		var before = used();
 		garbage = null;
@@ -37,11 +41,11 @@ class GcReleaseNursery {
 		var measured = before >= 0 && after >= 0;
 		var dropped = !measured || before - after > 100.0 * 1048576;
 		var slack = Platform.os() == Platform.MACOS ? 10.0 * 1048576 : 24.0 * 1048576;
-		var tight = !measured || after - live < slack;
+		var tight = !measured || after - live - base < slack;
 		Sys.println("dropped: " + dropped);
 		Sys.println("tight: " + tight);
 		if (measured && (!dropped || !tight))
-			Sys.println("before=" + Std.int(before / 1048576) + " MB after=" + Std.int(after / 1048576) + " MB live=" + Std.int(live / 1048576) + " MB");
+			Sys.println("before=" + Std.int(before / 1048576) + " MB after=" + Std.int(after / 1048576) + " MB live=" + Std.int(live / 1048576) + " MB base=" + Std.int(base / 1048576) + " MB");
 		// Verify fresh nursery pages are zero-initialized on reuse
 		var zeroOk = true;
 		for (i in 0...1000) {
