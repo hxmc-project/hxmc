@@ -1722,7 +1722,8 @@ private class FnWriter {
 		}
 		var attrs = i.noReturn ? " #1" : i.returnsTwice ? " #2" : "";
 		var lhs = i.ty == Void ? "" : '$d = ';
-		line('${lhs}call $fnTy $callee(${vals.join(", ")})$attrs');
+		// (nomerge: two calls of one function merged into one have no line)
+		line('${lhs}call $fnTy $callee(${vals.join(", ")})$attrs' + (g.keepFrames ? " nomerge" : ""));
 	}
 
 }
