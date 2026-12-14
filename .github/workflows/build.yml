@@ -927,7 +927,9 @@ jobs:
           mkdir -p t corpus std-x
           case "${{ matrix.target }}" in
             windows-*)
-              unzip -q dl/hxmc-haxe-${{ matrix.pkg }}.zip -d t
+              # Windows' own tar (bsdtar) reads zip files: Git Bash's does not,
+              # and the runner images have no unzip since 20261207
+              "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf dl/hxmc-haxe-${{ matrix.pkg }}.zip -C t
               echo "bin=$PWD/t/hxmc-haxe-${{ matrix.pkg }}/haxe.exe" >> "$GITHUB_OUTPUT"
               # a Windows path (C:/...) for the native program
               echo "std=$(cygpath -m "$PWD/t/hxmc-haxe-${{ matrix.pkg }}/std")" >> "$GITHUB_OUTPUT" ;;
