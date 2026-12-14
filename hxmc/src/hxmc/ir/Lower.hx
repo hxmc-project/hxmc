@@ -1747,8 +1747,8 @@ class Lower {
 			prog.funcs.push(w);
 			return;
 		}
-		if (fi.declNoGc || targetOs == 3) {
-			// (WebAssembly: one thread, no safe region)
+		if (fi.declNoGc || hasMeta(":hxmc.fast", cf.cfMeta) || targetOs == 3) {
+			// (WebAssembly: one thread, no safe region; @:hxmc.fast: caller is already in RUNNING state)
 			if (fi.cSymbol != null) throw new LowerError('@:hxmc.callback ${cf.cfName} is also @:hxmc.export', where);
 			fi.cSymbol = sym;
 			fi.callback = true;
