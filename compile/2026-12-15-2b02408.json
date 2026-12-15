@@ -1,0 +1,174 @@
+{
+ "results": [
+  {
+   "workload": "hello",
+   "maxrss_mb": 46.9,
+   "wall_min": 0.076,
+   "status": "ok",
+   "verified": false,
+   "runs": 5,
+   "wall_max": 0.085,
+   "cpu_min": 0.06,
+   "date": "2026-12-15 23:19 UTC",
+   "cpu_median": 0.07,
+   "cpu_max": 0.08,
+   "runner": "reference",
+   "wall_median": 0.079
+  },
+  {
+   "workload": "hello",
+   "maxrss_mb": 44.4,
+   "wall_min": 0.067,
+   "status": "ok",
+   "verified": true,
+   "runs": 5,
+   "wall_max": 0.075,
+   "cpu_min": 0.05,
+   "date": "2026-12-15 23:19 UTC",
+   "cpu_median": 0.06,
+   "cpu_max": 0.06,
+   "runner": "hxmc",
+   "wall_median": 0.071
+  },
+  {
+   "workload": "hello",
+   "maxrss_mb": 260.1,
+   "wall_min": 0.532,
+   "status": "ok",
+   "verified": true,
+   "runs": 1,
+   "wall_max": 0.532,
+   "cpu_min": 1.61,
+   "date": "2026-12-15 23:19 UTC",
+   "cpu_median": 1.61,
+   "cpu_max": 1.61,
+   "runner": "hxmc-wasm-node",
+   "wall_median": 0.532
+  },
+  {
+   "workload": "stdlib",
+   "maxrss_mb": 60.4,
+   "wall_min": 0.144,
+   "status": "ok",
+   "verified": false,
+   "runs": 5,
+   "wall_max": 0.148,
+   "cpu_min": 0.13,
+   "date": "2026-12-15 23:19 UTC",
+   "cpu_median": 0.13,
+   "cpu_max": 0.14,
+   "runner": "reference",
+   "wall_median": 0.145
+  },
+  {
+   "workload": "stdlib",
+   "maxrss_mb": 52,
+   "wall_min": 0.124,
+   "status": "ok",
+   "verified": true,
+   "runs": 5,
+   "wall_max": 0.128,
+   "cpu_min": 0.11,
+   "date": "2026-12-15 23:19 UTC",
+   "cpu_median": 0.11,
+   "cpu_max": 0.11,
+   "runner": "hxmc",
+   "wall_median": 0.125
+  },
+  {
+   "workload": "stdlib",
+   "maxrss_mb": 292.3,
+   "wall_min": 0.721,
+   "status": "ok",
+   "verified": true,
+   "runs": 1,
+   "wall_max": 0.721,
+   "cpu_min": 2.26,
+   "date": "2026-12-15 23:19 UTC",
+   "cpu_median": 2.26,
+   "cpu_max": 2.26,
+   "runner": "hxmc-wasm-node",
+   "wall_median": 0.721
+  },
+  {
+   "workload": "self",
+   "maxrss_mb": 1110.8,
+   "wall_min": 5.801,
+   "status": "ok",
+   "verified": false,
+   "runs": 5,
+   "wall_max": 5.83,
+   "cpu_min": 5.78,
+   "date": "2026-12-15 23:19 UTC",
+   "cpu_median": 5.8,
+   "cpu_max": 5.81,
+   "runner": "reference",
+   "wall_median": 5.819
+  },
+  {
+   "workload": "self",
+   "maxrss_mb": 509.5,
+   "wall_min": 4.063,
+   "status": "ok",
+   "verified": true,
+   "runs": 5,
+   "wall_max": 4.101,
+   "cpu_min": 4.19,
+   "date": "2026-12-15 23:19 UTC",
+   "cpu_median": 4.19,
+   "cpu_max": 4.23,
+   "runner": "hxmc",
+   "wall_median": 4.069
+  },
+  {
+   "workload": "self",
+   "maxrss_mb": 747.3,
+   "wall_min": 8.292,
+   "status": "ok",
+   "verified": true,
+   "runs": 1,
+   "wall_max": 8.292,
+   "cpu_min": 11.15,
+   "date": "2026-12-15 23:19 UTC",
+   "cpu_median": 11.15,
+   "cpu_max": 11.15,
+   "runner": "hxmc-wasm-node",
+   "wall_median": 8.292
+  }
+ ],
+ "runners": {
+  "hxmc": "bin/port/haxe",
+  "reference": "bin/reference/lix/versions/d3d74a9/haxe",
+  "hxmc-wasm-node": "node --experimental-wasm-exnref --no-turbo-fast-api-calls --no-warnings --stack-size=8000 hxmc/bootstrap/wasi.mjs bin/bench/haxe.wasm"
+ },
+ "meta": {
+  "versions": {
+   "reference": "5.0.0-preview.1+d3d74a9",
+   "node": "v22.23.5"
+  },
+  "run_url": "https://github.com/hxmc-project/hxmc/actions/runs/49672305929",
+  "runs": 5,
+  "date": "2026-12-15 23:19 UTC",
+  "runner": "ubuntu24 20261129.29.1",
+  "cpu": "Intel(R) Xeon(R) 6975P-C",
+  "memory_gb": 15.3,
+  "os": "Linux 7.0.0-1018-aws",
+  "commit": "2b02408",
+  "source": "ci",
+  "cores": 4
+ },
+ "builds": {
+  "native": {
+   "cpu": 2.76,
+   "size": 22156248,
+   "gzip": 7224153,
+   "wall": 2.27
+  },
+  "wasm": {
+   "cpu": 19.53,
+   "size": 16916943,
+   "gzip": 3475880,
+   "wall": 9.01
+  }
+ }
+}
