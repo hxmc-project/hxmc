@@ -2128,6 +2128,51 @@ natively; `CallStacks` checks against the reference on Linux, Windows
 stack), inlined frames, stacks without frame pointers, and the null-access
 report's innermost line, which may be the statement before.
 
+## Late inlining
+
+Haxe inlines a call to an inline function while it types the call. With
+`-D hxmc.late-inline`, the typer keeps such a call as a plain call, and the
+first step of the filters inlines it (`haxe/src/filters/LateInline.hx`).
+This works on every target, not only hxmc. Upstream plans the same change
+([HaxeFoundation/haxe#8942](https://github.com/HaxeFoundation/haxe/issues/8942)).
+
+What changes:
+
+- Inlining sees the final types. Typing makes a copy of a `@:generic`
+  function for each concrete type, and the calls in that copy are inlined
+  afterwards, with that type.
+- Macros (`Context.onAfterTyping`, typed expressions) and the checks before
+  the filters (null safety, deprecation) see the calls, not inlined code.
+- The body that gets inlined is the function as it was typed
+  (`cfExprUnoptimized`), never one the filters are changing on another
+  thread, so the output does not depend on the order the filters run in
+  ([HaxeFoundation/haxe#13239](https://github.com/HaxeFoundation/haxe/pull/13239)).
+- A function's own inline calls are inlined into its body before that body
+  is inlined anywhere, as the typer does. This matters for an abstract method
+  that changes `this` by calling another one (`Int64`'s `++`). A function is
+  never inlined into itself.
+
+What stays in the typer:
+
+- The checks of a call: access, overrides of a call-site `inline`, an
+  abstract method that changes `this`.
+- Inlining in a var's initializer. An inline var must fold to a constant,
+  and a member var's initializer must not use `this`. Both are checked while
+  the initializer is typed.
+- Calls to a local `inline function`. The typer calls it through a stand-in
+  class that belongs to no module, which must not stay in the typed program.
+- All inlining in the macro context, because Eval runs that code without
+  the filters.
+
+hxmc's raw-memory and API-availability checks look at inlined code. With
+late inlining they run right after this step instead of after typing
+(`hxmc.TargetFlags`).
+
+Known issue: on JS with `-D analyzer-optimize`, `[1 => "a"].size()` now
+inlines `IntMap.size`, and the analyzer then breaks it (`0++`). The bug is
+upstream's: the reference compiler does the same for `new IntMap().size()`
+without late inlining.
+
 ## Flags and environment variables
 
 Each flag of the tool and the compiler is a define, `-D hxmc.x-y=v`

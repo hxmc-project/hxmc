@@ -28,12 +28,21 @@ class TargetFlags {
 			var keep = com.platform.match(CustomTarget("hxmc")) ? keepUnsafe : null;
 			optimization.Inline.keepMetaHook = keep;
 			// raw memory only in @:hxmc.unsafe code, checked once typed: errors in
-			// hxmc's std, warnings in the program's (-D hxmc.strict: errors)
+			// hxmc's std, warnings in the program's (-D hxmc.strict: errors);
+			// Apple's APIs newer than the deployment target only where guarded (the same).
+			// Both check inlined code: with -D hxmc.late-inline, once the filters
+			// inlined it (filters.LateInline)
 			hxmc.ir.RawCheck.seconds = 0;
-			if (keep != null) com.callbacks.addAfterTyping(types -> hxmc.ir.RawCheck.run(com, types));
-			// Apple's APIs newer than the deployment target only where guarded (the same)
 			hxmc.ir.AvailCheck.seconds = 0;
-			if (keep != null) com.callbacks.addAfterTyping(types -> hxmc.ir.AvailCheck.run(com, types));
+			filters.LateInline.afterHook = null;
+			if (keep != null) {
+				function checks(types) {
+					hxmc.ir.RawCheck.run(com, types);
+					hxmc.ir.AvailCheck.run(com, types);
+				}
+				if (filters.LateInline.enabled(com.defines, com.isMacroContext)) filters.LateInline.afterHook = (_, types) -> checks(types);
+				else com.callbacks.addAfterTyping(checks);
+			}
 			if (com.platform.match(CustomTarget("hxmc"))) {
 				for (f in flags(core.Define.rawDefined(com.defines, "hxmc.target") ? core.Define.rawDefinedValue(com.defines, "hxmc.target") : null))
 					context.Common.rawDefine(com, f);

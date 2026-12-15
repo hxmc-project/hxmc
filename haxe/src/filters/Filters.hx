@@ -499,6 +499,14 @@ class Filters {
 			}
 		];
 		Parallel.runWithPool(com.sctx.pool, function(pool) {
+			// port: hxmc's -D hxmc.late-inline (filters.LateInline): the calls the typer left, then
+			// ... the checks that need them inlined (LateInline.afterHook)
+			if (LateInline.enabled(scom.defines, scom.isMacroContext)) {
+				LateInline.clear();
+				var late = [{name: "late_inline", run: LateInline.run}];
+				Parallel.ParallelArray.iter(pool, mt -> SafeCom.runExpressionFiltersSafe(scom, detailTimes, late, mt), newTypes);
+				if (LateInline.afterHook != null) LateInline.afterHook(com, allTypes);
+			}
 			var castPool = Common.defined(com, Define.EnableParallelAbstractCast) ? pool : null;
 			Parallel.ParallelArray.iter(castPool, mt -> SafeCom.runExpressionFiltersSafe(scom, detailTimes, beforeInlining, mt), newTypes);
 			Parallel.ParallelArray.iter(pool, mt -> SafeCom.runExpressionFiltersSafe(scom, detailTimes, beforeParallel, mt), newTypes);
