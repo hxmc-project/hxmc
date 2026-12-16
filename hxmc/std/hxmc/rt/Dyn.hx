@@ -1063,22 +1063,11 @@ class Dyn {
 	}
 
 	// an enum constructor's argument i, boxed
+	// (boxSlot's kinds: an I64 argument is its own kind, not a reference)
 	@:hxmc.unsafe(gc) static function ctorValue(v:Dynamic, ty:Ptr, i:Int):Dynamic {
-		var k = "p".code, s = i;
 		for (f in 0...nfields(ty))
-			if (ctorArg(field(ty, f)) == i) {
-				k = fKind(field(ty, f));
-				s = fSlot(field(ty, f));
-			}
-		return switch k {
-			case "i".code: (Mem.getI32(Mem.addr(v), 4 * s) : Dynamic);
-			case "b".code: (Mem.getI32(Mem.addr(v), 4 * s) != 0 : Dynamic);
-			case "f".code: (Mem.getF64(Mem.addr(v), 8 * s) : Dynamic);
-			case "t".code: Tagged.dyn(Mem.getI64(Mem.addr(v), 8 * s));
-			// (a compressed reference, @:hxmc.compact: s is its 4-byte index)
-			case "c".code: Mem.obj(GcCore.getC(Mem.addr(v), s));
-			case _: Mem.getRef(Mem.addr(v), 8 * s);
-		}
+			if (ctorArg(field(ty, f)) == i) return boxSlot(v, fSlot(field(ty, f)), fKind(field(ty, f)));
+		return Mem.getRef(Mem.addr(v), 8 * i);
 	}
 
 	// { a : 1, b : 2 }: the structure's own fields (its layout's, by name),
