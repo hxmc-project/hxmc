@@ -1076,6 +1076,7 @@ class Facts {
 					}
 				case ECall(_):
 				case ECallHost(n, _, _) if (CInterop.BLOCKING.exists(n)): why = "it calls the C function " + n + " in a safe region (only @:hxmc.fast calls stay outside: declare it so if it is short, never blocks and never calls back)";
+				case ECallHost(n, _, _) if (CInterop.REENTRANT.exists(n)): why = "it calls the C function " + n + ", declared @:hxmc.fast(gc): its callbacks may collect";
 				case ECallHost(n, _, _) if (GcPoints.gcPoint(e) > 0): why = "it calls the runtime's " + n;
 				case ENewObj(_) | ENewEnum(_) | ENewArr(_) | ENewClos(_) | ENewBox(_) | ENewAnon(_): why = "it allocates " + allocName(e);
 				case EBox(_): why = "it boxes a value (Dynamic or Null<T>)";
@@ -1133,6 +1134,11 @@ class Facts {
 						}
 					// (a typed C call, FnLower.typedCall: one in a safe region lets
 					// other threads collect)
+					case ECallHost(n, _, _) if (pending && CInterop.REENTRANT.exists(n)):
+						pending = false;
+						var m = where(f) + displayName(f) + ": a span over a Bytes is passed to the C function " + n
+							+ ", declared @:hxmc.fast(gc), whose callbacks may collect while the Bytes may move (lend an IoBuffer's instead)";
+						if (errors.indexOf(m) < 0) errors.push(m);
 					case ECallHost(n, _, _) if (pending && CInterop.BLOCKING.exists(n)):
 						pending = false;
 						var m = where(f) + displayName(f) + ": a span over a Bytes is passed to the C function " + n

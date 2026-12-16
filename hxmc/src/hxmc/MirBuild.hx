@@ -1780,8 +1780,9 @@ class MirBuild extends MirWriter {
 	// upper bits undefined); a call not declared @:hxmc.fast runs in a safe
 	// region (one GC point: the references live across it are in their
 	// shadow-stack slots before rt_blocking_enter; rt_blocking_restore ends
-	// it unless it was nested in another). WebAssembly has one
-	// thread: no safe region.
+	// it unless it was nested in another). WebAssembly has one thread: no
+	// safe region. (One declared @:hxmc.fast(gc) stays in the running state,
+	// its thread marked by FnLower.inRegion.)
 	function cCall(name:String, sig:hxmc.ir.CInterop.CSig, xs:Vector<Int>, ret:Ty):Int {
 		var va = hxmc.ir.FnLower.C_VARIADIC.get(name);
 		// (@:hxmc.indirect: the function's address comes first)

@@ -1763,17 +1763,30 @@ class Lower {
 		w.ret = fi.ret;
 		var call = ECall(fi, w.args.mapToVector(a -> (ELocal(a) : Ex)));
 		// (the caller's state: a safe region left and entered again, a fast
-		// caller's RUNNING kept: rt_callback_begin)
+		// caller's RUNNING kept: rt_callback_begin. In a @:hxmc.fast(gc) call
+		// the runtime's Haxe functions of its fast path, called directly so
+		// that they are inlined, keep it: the markers by symbol only on the
+		// slow path, Threads.reentryMark)
 		var prev = new Local(w.args.length + 1, "prev", TI32);
 		w.locals.push(prev);
 		var begin = SSet(prev, ECallHost("rt_callback_begin", vector(), TI32));
 		var end = SExpr(ECallHost("rt_callback_end", vector(ELocal(prev)), TVoid));
+		var mark = hostImpl("rt_reentry_mark"), setMark = hostImpl("rt_reentry_set");
+		var first = [];
+		if (mark != null && setMark != null) {
+			// (the thread's mark: 1 in a @:hxmc.fast(gc) call)
+			var marked = new Local(w.args.length + 2, "marked", TI32);
+			w.locals.push(marked);
+			first.push(SSet(marked, ECall(mark, vector())));
+			begin = SIf(EBin(Eq, ELocal(marked), EInt(0)), vector(begin), vector(SExpr(ECall(setMark, vector(EInt(0))))));
+			end = SIf(EBin(Eq, ELocal(marked), EInt(0)), vector(end), vector(SExpr(ECall(setMark, vector(EInt(1))))));
+		}
 		if (fi.ret == TVoid)
-			w.body = vector(begin, SExpr(call), end, SReturn(null));
+			w.body = Vector.fromArrayCopy(first.concat([begin, SExpr(call), end, SReturn(null)]));
 		else {
 			var r = new Local(w.args.length, "r", fi.ret);
 			w.locals.push(r);
-			w.body = vector(begin, SSet(r, call), end, SReturn(ELocal(r)));
+			w.body = Vector.fromArrayCopy(first.concat([begin, SSet(r, call), end, SReturn(ELocal(r))]));
 		}
 		prog.funcs.push(w);
 	}

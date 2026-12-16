@@ -505,7 +505,7 @@ class ObjC {
 			throw new LowerError('Objective-C method $name: the result has no C type a message can return', where);
 		// (@:hxmc.fast: no safe region around the message, as a C function's:
 		// short, not blocking; it may call back into Haxe)
-		var fast = cf != null && Lower.hasMeta(":hxmc.fast", cf.cfMeta);
+		var fast = cf != null && CInterop.methodFast("Objective-C method", cf);
 		return declareC(l, args.slice(3), ret, variadic, fast);
 	}
 
@@ -533,7 +533,7 @@ class ObjC {
 		var ret = setter ? CVoid : p.str ? CPtr : ctype(s.ret);
 		if (ret != CVoid && !CInterop.isScalar(ret) && !ret.match(CStruct(_)))
 			throw new LowerError('Objective-C method ${cf.cfName}: the result has no C type a message can return', where);
-		return declareC(l, args, ret, null, Lower.hasMeta(":hxmc.fast", cf.cfMeta));
+		return declareC(l, args, ret, null, CInterop.methodFast("Objective-C method", cf));
 	}
 
 	// the same of a message of C types (args after the receiver and selector);

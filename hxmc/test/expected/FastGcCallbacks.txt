@@ -1,0 +1,5 @@
+exit 0
+sum 166167012
+level 0: 500, level 1: 500, level 2: 500, level 3: 500
+held intact, one 7
+again 288 576
