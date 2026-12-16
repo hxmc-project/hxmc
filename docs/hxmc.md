@@ -1788,9 +1788,12 @@ once the target is initialized and before init macros run. They are
 defines only. wasm32-wasi is not `target.threaded`: creating a thread
 throws there (`rt/wasm/Threads.hx`). When the build names its target,
 `hxmc.os` is its system: `linux` (Android too), `macos` (iOS and Mac
-Catalyst too), `windows` or `wasi` ([Reachability](#reachability)).
+Catalyst too), `windows` or `wasi` ([Reachability](#reachability)), and
+`hxmc.arch` its processor: `x86_64`, `arm64` or `wasm32`. A build that names
+no target defines neither, so `#if (hxmc.arch != "arm64")` and
+`#if (hxmc.arch != "x86_64")` both hold there and both branches are typed.
 
-The macro context's defines leave out `hxmc.target`, `hxmc.libc` and `hxmc.os`, as
+The macro context's defines leave out `hxmc.target`, `hxmc.libc`, `hxmc.os` and `hxmc.arch`, as
 Haxe leaves the platforms' names out (`Common.macroDefinesHook`): the
 macro context's target is Eval, or the compiler's own with
 `-D hxmc.macros=mir`. A module typed there for a macro sees what it would

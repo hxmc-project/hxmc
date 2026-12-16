@@ -53,6 +53,7 @@ class Abi {
 	public var name:String; // linux-x86_64, ...
 	public var arm:Bool;
 	public var os:String; // linux, macos, windows, wasi
+	public var arch(get, never):String; // x86_64, arm64, wasm32 (the define hxmc.arch: TargetFlags.defineOs)
 	public var wasm = false; // WebAssembly (wasm.WasmGen, wasm.LinkWasm): no machine code, no C runtime object
 	public var handlerSize:Int;
 	public var handlerPrev:Int;
@@ -111,6 +112,9 @@ class Abi {
 	// Apple's platforms, which run arm64 processes with the keys off (only
 	// arm64e signs). -D hxmc.pac=0: off (Options.pac)
 	public var pac = false;
+
+	function get_arch():String
+		return wasm ? "wasm32" : arm ? "arm64" : "x86_64";
 
 	function new(name, arm, os, size, prev, sp, align, setjmp, prefix) {
 		this.name = name;
