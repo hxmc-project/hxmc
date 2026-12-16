@@ -1,0 +1,4 @@
+exit 0
+TargetArch.hx:12: hxmc.arch agrees with hxmc.target
+TargetArch.hx:13: the macro context names no arch
+TargetArch.hx:18: the branches of the processors not named are typed
