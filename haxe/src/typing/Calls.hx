@@ -17,6 +17,7 @@ import context.Common.*;
 import typing.CallUnification.CallDispatcher;
 import optimization.Inline as InlineTools;
 import optimization.Optimizer;
+import filters.LateInline;
 import core.Ast;
 import core.Ast.*;
 import core.TType;
@@ -105,10 +106,24 @@ class Calls {
 					}
 				case _:
 			}
+			// port: -D hxmc.late-inline leaves the call for filters.LateInline (see there)
+			var late = LateInline.enabled(ctx.com.defines, ctx.com.isMacroContext);
+			if (late && !typingVarInit(ctx) && !localInlineFunction(cl)) {
+				var call = mk(TCall(e, params), t, p);
+				switch f.cfExprUnoptimized == null ? f.cfExpr : f.cfExprUnoptimized {
+					case {eexpr: TFunction(fd)}:
+						// port: rest arguments need the typer, so they are packed here
+						var mapType = (config == null ? InlineTools.inlineDefaultConfig(f, ethis.etype) : config).mapType;
+						call = mk(TCall(e, InlineTools.inlineRestParams(ctx, fd, params, mapType, p)), t, p);
+					case _:
+				}
+				return forceInline && !needsInline(ctx, cl, f) ? LateInline.markForced(call) : call;
+			}
 			var reduced = params.map(e -> Optimizer.reduceExpression(SafeCom.ofTyper(ctx), e));
 			var forced = isForcedInline(cl, f);
-			inline function inlineFunction(fd:TFunc):TExpr return InlineTools.typeInline(InlineTools.contextOfTyper(ctx), f, fd, ethis,
-				reduced, t, config, p, forced);
+			// port: (late: the body may hold calls left for later, which inline first)
+			inline function inlineFunction(fd:TFunc):TExpr return InlineTools.typeInline(InlineTools.contextOfTyper(ctx), f,
+				late ? LateInline.expand(SafeCom.ofTyper(ctx), f, fd) : fd, ethis, reduced, t, config, p, forced);
 			switch f.cfExprUnoptimized {
 				case {eexpr: TFunction(fd)}:
 					return inlineFunction(fd);
@@ -133,6 +148,16 @@ class Calls {
 			return mk(TCall(e, params), t, p);
 		}
 	}
+
+	// port: a var initializer is checked as it is typed: an inline var must fold to a constant, a
+	// ... member var must not use `this` (which an inlined method drops). Calls in it inline at once.
+	static function typingVarInit(ctx:TyperContext):Bool
+		return ctx.f.curfield != null && ctx.f.curfield.cfKind.match(Var(_));
+
+	// port: a local inline function is called through a stand-in class of no module (Typer's
+	// ... typeIdent, `local.<name>`), which a call left for later would keep in the typed AST
+	static function localInlineFunction(cl:Null<TClass>):Bool
+		return cl != null && hasClassFlag(cl, CExtern) && cl.clPath.pack.length == 1 && cl.clPath.pack[0] == "local";
 
 	public static function mkArrayGetCall(ctx:TyperContext, access:{
 		field:TClassField,

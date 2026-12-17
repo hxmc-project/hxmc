@@ -159,6 +159,10 @@ upstream. When the pin moves past upstream's fix, the divergence goes. The diver
   unterminated (`&lbrace;` instead). Without the define, literals are read
   as upstream reads them (`syntax.Lexer.lexXmlBraces`, `markupEnd`; the
   unit test `MarkupTest`; #194).
+- With `-D hxmc.late-inline`, calls to inline functions are inlined after
+  typing, at the start of the filters, not while they are typed. Without
+  the define, inlining is upstream's (`filters.LateInline`; the corpus case
+  `LateInline`; [hxmc.md](hxmc.md#late-inlining)).
 - HL/C output is written one module at a time. Upstream writes the modules
   in parallel, and they share a cache of string hashes: when two strings
   hash to the same value, whichever module asks first keeps it and the

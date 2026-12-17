@@ -327,7 +327,7 @@ class Inline {
 	}
 
 	public static function typeInline(ictx:InlineContext, cf:TClassField, f:TFunc, ethis:TExpr, params:Vector<TExpr>, tret:T,
-			config:Null<InlineConfig>, p:Pos, force:Bool, selfCallingClosure:Bool = false):TExpr {
+			config:Null<InlineConfig>, p:Pos, force:Bool, selfCallingClosure:Bool = false, ?callArgs:Vector<T>):TExpr {
 		var scom:SafeContext = ictx.scom;
 		try {
 			var c = switch follow(ethis.etype) {
@@ -555,7 +555,10 @@ class Inline {
 		var n = 0;
 		while (n < f.tfArgs.length && (n < params.length || f.tfArgs[n].defaultValue != null)) n++;
 		var tl = new Vector(n);
-		for (i in 0...n) tl[i] = i < params.length ? {name: "", optional: false, type: params[i].etype} : {name: "", optional: true, type: mkMono()};
+		// port: callArgs (filters.LateInline): the argument types of the call's signature, which the typer
+		// ... unified with the arguments. After typing, a monomorph bound later can make an argument's
+		// ... own type no longer unify with the signature (Class<Dynamic> against Class<O>).
+		for (i in 0...n) tl[i] = i < params.length ? {name: "", optional: false, type: callArgs != null && i < callArgs.length ? callArgs[i] : params[i].etype} : {name: "", optional: true, type: mkMono()};
 		e = state.finalize(e, tl, tret, hasParams, mapType, p);
 		if (ictx.typer != null && Meta.has(Custom(":debug.inline"), ictx.typer.f.meta)) {
 			function se(tabs:String,
