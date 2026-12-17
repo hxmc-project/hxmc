@@ -39,7 +39,7 @@ class ComException extends haxe.Exception {
 
 	// "0x80004002: No such interface supported": the code and the system's message
 	public static function describe(hr:Int):String {
-		var text = #if (!hxmc.os || hxmc.os == "windows") Platform.os() == 2 ? systemMessage(hr) : #end null;
+		var text = #if (!hxmc.os || hxmc.os == "windows") Platform.is(WINDOWS) ? systemMessage(hr) : #end null;
 		return text != null && text != "" ? hex(hr) + ": " + text : hex(hr);
 	}
 

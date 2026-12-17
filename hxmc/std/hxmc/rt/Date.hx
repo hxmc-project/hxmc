@@ -16,7 +16,7 @@ import hxmc.unsafe.Ptr;
 @:keep
 class Date {
 	static inline function windows():Bool
-		return Platform.os() == 2;
+		return Platform.is(WINDOWS);
 
 	// toString, for Std.string of a value of any type (hxmc.rt.Dyn.stdString):
 	// set by `of`, which makes every date (a copy aside: Reflect.copy), so that

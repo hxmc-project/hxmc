@@ -14,7 +14,7 @@ import hxmc.unsafe.Ptr;
 
 class ProcessExitFd {
 	static function main() {
-		if (Mem.os() != 0) {
+		if (!hxmc.Platform.is(LINUX)) {
 			var fds = [0, 0, 0];
 			var win = Sys.systemName() == "Windows";
 			if (Sys.systemName() != "Wasi") {

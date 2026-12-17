@@ -84,5 +84,5 @@ class Variants {
 
 	// the same of a VARIANT in memory, left VT_EMPTY
 	@:hxmc.unsafe(gc) public static function clearAt(p:Ptr<Variant>):Void
-		if (Platform.os() == 2) @:privateAccess hxmc.rt.ComKind.variantClear(p) else @:privateAccess ComException.unavailable();
+		if (Platform.is(WINDOWS)) @:privateAccess hxmc.rt.ComKind.variantClear(p) else @:privateAccess ComException.unavailable();
 }

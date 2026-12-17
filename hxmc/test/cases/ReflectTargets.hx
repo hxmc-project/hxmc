@@ -61,7 +61,7 @@ class Window {
 		return "window " + title;
 
 	public function phoneOf():Null<Phone>
-		return Mem.target() >= 9 ? new Phone() : null;
+		return hxmc.Platform.isAndroid() ? new Phone() : null;
 
 	public function tabletOf(t:Tablet):String
 		return t.describe();
@@ -84,8 +84,8 @@ class ReflectTargets {
 		var w = new Window("main");
 		trace(w.hello() + " " + Phone.count + " " + (Phone.current == null));
 		// (Android only: both sides fold away elsewhere)
-		if (Mem.target() >= 9 && Sys.args().length >= 0) trace(Phone.finishAll(2));
-		if (Mem.target() < 9 || Phone.finishAll(3) > 0) trace("not android");
+		if (hxmc.Platform.isAndroid() && Sys.args().length >= 0) trace(Phone.finishAll(2));
+		if (!hxmc.Platform.isAndroid() || Phone.finishAll(3) > 0) trace("not android");
 		var window = nameOf([87, 105, 110, 100, 111, 119]);
 		var hello = nameOf([104, 101, 108, 108, 111]);
 		for (n in [window, nameOf([84, 97, 98, 108, 101, 116]), nameOf([80, 108, 117, 103, 105, 110]), nameOf([80, 104, 111, 110, 101])]) {

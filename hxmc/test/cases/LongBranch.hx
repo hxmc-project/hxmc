@@ -13,7 +13,7 @@ class LongBranch {
 		var a = [for (i in 0...8) n + i];
 		if (a[0] > 0) {
 			// Windows ARM64's unwind records have a 1 MiB function limit.
-			if (Platform.arm() && Platform.os() != Platform.WINDOWS)
+			if (Platform.is(ARM64) && !Platform.is(WINDOWS))
 				body(9000);
 			else
 				for (k in 0...9000)

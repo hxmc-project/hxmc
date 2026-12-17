@@ -294,7 +294,7 @@ class Type {
 		#if hxmc.checked
 		if (e == null) throw "Null Access";
 		#elseif (hxmc.null_checks != "0")
-		if (Platform.os() == 3) if (e == null) throw "Null Access";
+		if (Platform.is(WASI)) if (e == null) throw "Null Access";
 		#end
 	}
 

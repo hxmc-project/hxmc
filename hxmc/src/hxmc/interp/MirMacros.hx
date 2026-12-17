@@ -256,8 +256,7 @@ class MirMacros implements macros.MacroEngine.IMacroEngine {
 		// (the compiler's own target: the macro code runs in it, with its layouts and convention)
 		if (!core.Define.rawDefined(com2.defines, "hxmc.target")) {
 			core.Define.rawDefineValue(com2.defines, "hxmc.target", Options.host());
-			var t = Platform.target();
-			if ((t == 7 || t == 8) && !core.Define.rawDefined(com2.defines, "hxmc.libc")) core.Define.rawDefineValue(com2.defines, "hxmc.libc", "glibc");
+			if (Platform.isGlibc() && !core.Define.rawDefined(com2.defines, "hxmc.libc")) core.Define.rawDefineValue(com2.defines, "hxmc.libc", "glibc");
 		}
 	}
 
@@ -740,6 +739,7 @@ class MirMacros implements macros.MacroEngine.IMacroEngine {
 		hxmc.ir.Lower.targetOs = abi.osCode();
 		hostCompact();
 		hxmc.ir.Lower.targetArm = abi.arm ? 1 : 0;
+		hxmc.ir.Lower.targetArch = abi.archCode();
 		hxmc.ir.Lower.targetCode = MirBuild.targetCode(abi);
 		hxmc.ir.Lower.targetPlatform = abi.platformCode();
 		hxmc.ir.Lower.targetMin = abi.os == "macos" ? opts.minos(abi) : 0;

@@ -78,9 +78,6 @@ class Ssl {
 	@:hxmc.unsafe(gc) static inline function bytes(b:Bytes):Ptr
 		return Mem.addr(b.getData());
 
-	static inline function os():Int
-		return Platform.os();
-
 	// a context of `size` bytes, malloc'ed (the caller initializes it)
 	@:hxmc.unsafe(gc) static inline function alloc(size:Int):Ptr
 		return LibC.malloc((size : I64));
@@ -236,7 +233,7 @@ class Ssl {
 		tm[2] = t.value.hour;
 		tm[1] = t.value.min;
 		tm[0] = t.value.sec;
-		var t:Float = cast (os() == 2 ? LibC._mktime64(tm) : LibC.mktime(tm));
+		var t:Float = cast (Platform.is(WINDOWS) ? LibC._mktime64(tm) : LibC.mktime(tm));
 		return t;
 	}
 
@@ -252,8 +249,8 @@ class Ssl {
 	// (Security framework) branches; Linux has neither (1, as upstream on
 	// Linux and the BSDs).
 	@:hxmc.unsafe(gc) public static function certLoadDefaults(certificate:Dynamic):Int {
-		if (os() == 2) return loadWindowsRoots(ptr(certificate));
-		if (os() == 1) return loadMacosRoots(ptr(certificate));
+		if (Platform.is(WINDOWS)) return loadWindowsRoots(ptr(certificate));
+		if (Platform.is(MACOS)) return loadMacosRoots(ptr(certificate));
 		return 1;
 	}
 
@@ -361,7 +358,7 @@ class Ssl {
 	@:hxmc.unsafe(gc) public static function configInit():Dynamic {
 		var p = alloc(SSL_CONFIG_SIZE);
 		M.mbedtls_ssl_config_init(p);
-		if (os() == 2) M.mbedtls_ssl_conf_verify(p, Callback.addr(verifyCallback), Ptr.nil());
+		if (Platform.is(WINDOWS)) M.mbedtls_ssl_conf_verify(p, Callback.addr(verifyCallback), Ptr.nil());
 		return Rt.rt_native_new_refs(p, Callback.addr(freeSslConfig), 2);
 	}
 
@@ -457,7 +454,7 @@ class Ssl {
 	// the BIO: Unix.send / Unix.recv socket bytes 0 (Bytes.length bytes) []
 	// (called by mbedtls inside the handshake, read or write: in their safe region)
 	@:hxmc.unsafe static function bioFailed(s:Ptr, send:Bool):Int {
-		var e = #if (!hxmc.os || hxmc.os == "windows") os() == 2 ? Winsock.rt_win_sock_errno(Winsock.WSAGetLastError()) : #end Mem.getI32(os() == 1 ? Posix.__error() : Platform.target() >= 9 ? Posix.__errno() : Posix.__errno_location(), 0);
+		var e = #if (!hxmc.os || hxmc.os == "windows") Platform.is(WINDOWS) ? Winsock.rt_win_sock_errno(Winsock.WSAGetLastError()) : #end Mem.getI32(Platform.is(MACOS) ? Posix.__error() : Platform.isAndroid() ? Posix.__errno() : Posix.__errno_location(), 0);
 		Mem.setI32(s, SSL_BIO_ERRNO, e);
 		Mem.setI32(s, SSL_BIO_SEND, send ? 1 : 0);
 		return send ? ERR_NET_SEND_FAILED : ERR_NET_RECV_FAILED;
@@ -465,13 +462,13 @@ class Ssl {
 
 	@:hxmc.callback @:hxmc.unsafe static function bioWrite(s:Ptr, buf:Ptr, len:I64):Int {
 		var fd = Mem.getI32(s, SSL_FD);
-		var r:I64 = #if (!hxmc.os || hxmc.os == "windows") os() == 2 ? (Winsock.send((fd : I64), buf, len.toInt(), 0) : I64) : #end Posix.send(fd, buf, len, 0);
+		var r:I64 = #if (!hxmc.os || hxmc.os == "windows") Platform.is(WINDOWS) ? (Winsock.send((fd : I64), buf, len.toInt(), 0) : I64) : #end Posix.send(fd, buf, len, 0);
 		return r < 0 ? bioFailed(s, true) : r.toInt();
 	}
 
 	@:hxmc.callback @:hxmc.unsafe static function bioRead(s:Ptr, buf:Ptr, len:I64):Int {
 		var fd = Mem.getI32(s, SSL_FD);
-		var r:I64 = #if (!hxmc.os || hxmc.os == "windows") os() == 2 ? (Winsock.recv((fd : I64), buf, len.toInt(), 0) : I64) : #end Posix.recv(fd, buf, len, 0);
+		var r:I64 = #if (!hxmc.os || hxmc.os == "windows") Platform.is(WINDOWS) ? (Winsock.recv((fd : I64), buf, len.toInt(), 0) : I64) : #end Posix.recv(fd, buf, len, 0);
 		return r < 0 ? bioFailed(s, false) : r.toInt();
 	}
 

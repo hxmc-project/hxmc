@@ -169,7 +169,7 @@ class Dyn {
 			case "c".code:
 				// (native only: WebAssembly's references are 4 bytes already, Lower.compact;
 				// a program without such a field has no storeCompact, GcCore.compactTypes)
-				if (Platform.os() != 3 && GcCore.compactTypes()) Gc.storeCompact(o, slot, v);
+				if (!Platform.is(WASI) && GcCore.compactTypes()) Gc.storeCompact(o, slot, v);
 			case _:
 				Mem.setRefBarrier(o, 8 * slot, v);
 		}

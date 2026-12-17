@@ -14,21 +14,19 @@ using StringTools;
 //   bin/hxmc/hxmc -cp hxmc/deps --run Layouts [--check]
 class Layouts {
 	static final TARGETS = [
-		{name: "linux-x86_64", triple: "x86_64-linux-musl", code: 0},
-		{name: "linux-arm64", triple: "aarch64-linux-musl", code: 1},
-		{name: "macos-x86_64", triple: "x86_64-macos", code: 2},
-		{name: "macos-arm64", triple: "aarch64-macos", code: 3},
-		{name: "windows-x86_64", triple: "x86_64-windows-gnu", code: 4},
-		{name: "windows-arm64", triple: "aarch64-windows-gnu", code: 5},
+		{name: "linux-x86_64", triple: "x86_64-linux-musl"},
+		{name: "linux-arm64", triple: "aarch64-linux-musl"},
+		{name: "macos-x86_64", triple: "x86_64-macos"},
+		{name: "macos-arm64", triple: "aarch64-macos"},
+		{name: "windows-x86_64", triple: "x86_64-windows-gnu"},
+		{name: "windows-arm64", triple: "aarch64-windows-gnu"},
 		// the dynamic glibc mode (-D hxmc.libc=glibc): its own layouts (MirBuild.targetCode)
-		{name: "linux-x86_64-glibc", triple: "x86_64-linux-gnu.2.17", code: 7},
-		{name: "linux-arm64-glibc", triple: "aarch64-linux-gnu.2.17", code: 8},
+		{name: "linux-x86_64-glibc", triple: "x86_64-linux-gnu.2.17"},
+		{name: "linux-arm64-glibc", triple: "aarch64-linux-gnu.2.17"},
 		// Android (Bionic, API 29: hxmc/deps/deps.sh merges its headers into include/)
-		{name: "android-x86_64", triple: "x86_64-linux-android.29", code: 9},
-		{name: "android-arm64", triple: "aarch64-linux-android.29", code: 10},
+		{name: "android-x86_64", triple: "x86_64-linux-android.29"},
+		{name: "android-arm64", triple: "aarch64-linux-android.29"},
 	];
-	// the target whose value is the last alternative (the one every other code gets)
-	static final FALLBACK = 5;
 	static final OUT = "hxmc/std/hxmc/rt/Layouts.hx";
 	static final UV_OUT = "hxmc/std/hxmc/rt/UvLayouts.hx";
 
@@ -325,25 +323,70 @@ class Layouts {
 		return r.slice(0, exprs.length);
 	}
 
-	// `a` as a Haxe expression of the target: one value, or the target's
-	static function perTarget(vs:Array<Int>):String {
+	// a target's name as a value of Platform.os(), arch() or current()
+	// (key: "os", "arch" or "current"): linux-x86_64 -> LINUX, X64, LINUX_X86_64
+	static function targetKey(name:String, key:String):String
+		return switch key {
+			case "os": name.startsWith("windows") ? "WINDOWS" : name.startsWith("macos") ? "MACOS" : "LINUX";
+			case "arch": name.indexOf("arm64") >= 0 ? "ARM64" : "X64";
+			case _: name.toUpperCase().split("-").join("_");
+		}
+
+	// the values of the targets (Haxe expressions, TARGETS' order) as one
+	// expression: the value, when they are all the same, else a test of
+	// the system, the architecture (the first that tells them apart) or the
+	// target: `Platform.is(K) ? v : d` where one of them differs, else a
+	// switch, a case per value but the most common one, the default (what a
+	// target not listed gets); `indent` is the indentation of its line
+	static function perTarget(vs:Array<String>, indent:String):String {
 		var same = true;
 		for (v in vs)
 			if (v != vs[0]) same = false;
-		if (same) return Std.string(vs[0]);
-		var s = new StringBuf();
-		for (i in 0...vs.length)
-			if (i != FALLBACK) s.add('Platform.target() == ${TARGETS[i].code} ? ${vs[i]} : ');
-		s.add(vs[FALLBACK]);
-		return s.toString();
+		if (same) return vs[0];
+		var count = new Map<String, Int>();
+		var def = vs[0];
+		for (v in vs) {
+			count.set(v, (count.get(v) ?? 0) + 1);
+			if (count.get(v) > count.get(def)) def = v;
+		}
+		for (key in ["os", "arch", "current"]) {
+			// (the value of each key: none where targets of one key differ)
+			var of = new Map<String, String>();
+			var ok = true;
+			for (i in 0...vs.length) {
+				var k = targetKey(TARGETS[i].name, key);
+				if (of.exists(k) && of.get(k) != vs[i]) ok = false;
+				of.set(k, vs[i]);
+			}
+			if (!ok) continue;
+			var values = [];
+			var keys = new Map<String, Array<String>>();
+			for (i in 0...vs.length) {
+				var v = vs[i], k = targetKey(TARGETS[i].name, key);
+				if (v == def) continue;
+				if (!keys.exists(v)) {
+					values.push(v);
+					keys.set(v, []);
+				}
+				if (keys.get(v).indexOf(k) < 0) keys.get(v).push(k);
+			}
+			if (values.length == 1 && keys.get(values[0]).length == 1) return 'Platform.is(${keys.get(values[0])[0]}) ? ${values[0]} : $def';
+			var s = new StringBuf();
+			s.add('switch Platform.$key() {\n');
+			for (v in values)
+				s.add('$indent\tcase ${keys.get(v).join(" | ")}: $v;\n');
+			s.add('$indent\tcase _: $def;\n$indent}');
+			return s.toString();
+		}
+		throw "unreachable: current() tells every target apart";
 	}
 
 	static function scalars(out:StringBuf, list:Array<Array<String>>, results:Array<Array<Int>>, at:Int) {
 		for (k in 0...list.length) {
 			var vs = [for (r in results) r[at + k]];
 			var name = list[k][0];
-			var e = perTarget(vs);
-			if (e.indexOf("?") < 0) out.add('\tpublic static inline var $name = $e;\n') else {
+			var e = perTarget([for (v in vs) Std.string(v)], "\t\t");
+			if (e.indexOf("Platform.") < 0) out.add('\tpublic static inline var $name = $e;\n') else {
 				out.add('\tpublic static var $name(get, never):Int;\n\n\tstatic inline function get_$name():Int\n\t\treturn $e;\n\n');
 			}
 		}
@@ -353,7 +396,7 @@ class Layouts {
 		out.add("package hxmc.rt;\n\nimport hxmc.Platform;\nimport hxmc.unsafe.Mem;\n\n");
 		out.add("// Generated by hxmc/deps/Layouts.hx from the headers of libuv and the C\n");
 		out.add("// libraries (hxmc/deps/deps.sh): do not edit. The constants and struct layouts\n");
-		out.add("// " + what + ",\n// per target (Platform.target(): " + [for (t in TARGETS) '${t.code} ${t.name}'].join(", ") + "),\n");
+		out.add("// " + what + ",\n// per target (Platform.current(): " + [for (t in TARGETS) t.name].join(", ") + "),\n");
 		out.add("// folded when the program is lowered for one.\n");
 		out.add('@:hxmc.native\nclass $cls {\n');
 	}
@@ -396,15 +439,7 @@ class Layouts {
 			uv.add('\n\t// $doc\n');
 			uv.add('\tstatic var ${name}Values:Array<Int>;\n\n');
 			uv.add('\tpublic static function $name(i:Int):Int {\n\t\tif (${name}Values == null) ${name}Values = ');
-			var arrays = [for (r in results) "[" + r.slice(at, at + n).join(", ") + "]"];
-			var same = true;
-			for (a in arrays)
-				if (a != arrays[0]) same = false;
-			if (same) uv.add(arrays[0]) else {
-				for (i in 0...arrays.length)
-					if (i != FALLBACK) uv.add('Platform.target() == ${TARGETS[i].code} ? ${arrays[i]} : ');
-				uv.add(arrays[FALLBACK]);
-			}
+			uv.add(perTarget([for (r in results) "[" + r.slice(at, at + n).join(", ") + "]"], "\t\t"));
 			uv.add(';\n\t\treturn ${name}Values[i];\n\t}\n');
 		}
 		table("uvError", errAt, errs.length, "luv's Error.t (evalLuv.ml's encode_uv_error order) -> libuv's code");

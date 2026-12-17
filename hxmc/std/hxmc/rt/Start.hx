@@ -22,7 +22,7 @@ class Start {
 
 	@:hxmc.export("rt_init") @:hxmc.unsafe static function init(ng:Int, ac:Int, av:Ptr):Void {
 		#if (!hxmc.os || hxmc.os == "windows")
-		if (Platform.os() == 2) {
+		if (Platform.is(WINDOWS)) {
 			WinRt.init();
 			// the arguments as UTF-8, from the UTF-16 command line (OCaml's
 			// runtime on Windows does the same; main's argv is in the ANSI code
@@ -47,7 +47,7 @@ class Start {
 		#end
 		argc = ac;
 		argv = av;
-		if (Platform.target() >= 9) environ = Mem.sym("environ");
+		if (Platform.isAndroid()) environ = Mem.sym("environ");
 		var sbase = Gc.init(ng);
 		Threads.init(sbase);
 		var cap = ng + (Mem.mirHost() == 1 ? Gc.SPARE_GLOBALS : 0);
@@ -69,14 +69,14 @@ class Start {
 		// function to call that is gone, and glibc's dlclose runs a library's
 		// __cxa_atexit functions only through its crtbegin's __cxa_finalize)
 		#if hxmc.shared
-		if (Platform.target() >= 9) U.__cxa_atexit(Callback.addr(Gc.report), Ptr.nil(), Mem.sym("__dso_handle"));
+		if (Platform.isAndroid()) U.__cxa_atexit(Callback.addr(Gc.report), Ptr.nil(), Mem.sym("__dso_handle"));
 		#else
-		if (Platform.target() >= 9) U.__cxa_atexit(Callback.addr(Gc.report), Ptr.nil(), Mem.sym("__dso_handle")) else U.atexit(Callback.addr(Gc.report));
+		if (Platform.isAndroid()) U.__cxa_atexit(Callback.addr(Gc.report), Ptr.nil(), Mem.sym("__dso_handle")) else U.atexit(Callback.addr(Gc.report));
 		#end
 		Faults.init(); // (null accesses throw)
 		// (Linux: the profile of an instrumented program, written at exit)
 		#if (hxmc.llvm_pgo == "gen")
-		if (Platform.os() == 0 && Platform.target() < 9) Pgo.init();
+		if (Platform.is(LINUX) && !Platform.isAndroid()) Pgo.init();
 		#end
 	}
 
@@ -97,7 +97,7 @@ class Start {
 
 	@:hxmc.unsafe(gc) @:hxmc.export("rt_run_main") static function runMain(body:Ptr):Void {
 		var bytes:I64 = (Os.envInt("RT_STACK_MB", Mem.sym("hxmc_stack_flags").toI64().toInt() & 4 != 0 ? 0 : 1024) : I64) << 20;
-		if (Platform.os() == 2) {
+		if (Platform.is(WINDOWS)) {
 			var fiber = Ptr.nil();
 			if (!(bytes == 0)) {
 				mainBody = body;
@@ -217,7 +217,7 @@ class Start {
 		}
 		// the C library's longjmp without the signal mask (as the try's setjmp:
 		// Abi.setjmp); MinGW's setjmp and longjmp without SEH unwinding
-		if (Platform.target() == 5) J.__mingw_longjmp(h, 1) else if (Platform.os() == 2) J.longjmp(h, 1) else J._longjmp(h, 1);
+		if (Platform.is(WINDOWS_ARM64)) J.__mingw_longjmp(h, 1) else if (Platform.is(WINDOWS)) J.longjmp(h, 1) else J._longjmp(h, 1);
 	}
 }
 

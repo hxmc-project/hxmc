@@ -23,7 +23,7 @@ extern class NetCore {
 	@:hxmc.unsafe(gc) public static inline function setBool(fd:Int, level:Int, opt:Int, b:Bool):Int {
 		var v = Mem.stack(8);
 		Mem.setI32(v, 0, b ? 1 : 0);
-		return #if (!hxmc.os || hxmc.os == "windows") Platform.os() == 2 ? WinNet.ret(Winsock.setsockopt(WinNet.sock(fd), level, opt, v, 4)) : #end PosixNet.ret(Posix.setsockopt(fd, level, opt, v, 4));
+		return #if (!hxmc.os || hxmc.os == "windows") Platform.is(WINDOWS) ? WinNet.ret(Winsock.setsockopt(WinNet.sock(fd), level, opt, v, 4)) : #end PosixNet.ret(Posix.setsockopt(fd, level, opt, v, 4));
 	}
 
 	// select with other threads: they run until a descriptor is ready or
@@ -31,7 +31,7 @@ extern class NetCore {
 	// select looks without waiting. The entries: struct pollfd (int fd,
 	// short events, short revents) or WSAPOLLFD (SOCKET, short, short).
 	@:hxmc.unsafe(gc) public static inline function waitFds(r:Array<Int>, nr:Int, w:Array<Int>, nw:Int, o:Array<Int>, no:Int, timeout:Float) {
-		var p = Platform.os() == 2 ? LibC.malloc(16 * (nr + nw + no + 1)) : LibC.malloc(8 * (nr + nw + no + 1));
+		var p = Platform.is(WINDOWS) ? LibC.malloc(16 * (nr + nw + no + 1)) : LibC.malloc(8 * (nr + nw + no + 1));
 		var k = 0;
 		inline function add(fd:Int, events:Int) {
 			Mem.setI32(p, 8 * k, fd);
@@ -48,11 +48,11 @@ extern class NetCore {
 		}
 		#end
 		for (i in 0...nr)
-			#if (!hxmc.os || hxmc.os == "windows") if (Platform.os() == 2) addWin(r[i], 0x100) else #end add(r[i], 1); // POLLRDNORM, POLLIN
+			#if (!hxmc.os || hxmc.os == "windows") if (Platform.is(WINDOWS)) addWin(r[i], 0x100) else #end add(r[i], 1); // POLLRDNORM, POLLIN
 		for (i in 0...nw)
-			#if (!hxmc.os || hxmc.os == "windows") if (Platform.os() == 2) addWin(w[i], 0x10) else #end add(w[i], 4); // POLLWRNORM, POLLOUT
+			#if (!hxmc.os || hxmc.os == "windows") if (Platform.is(WINDOWS)) addWin(w[i], 0x10) else #end add(w[i], 4); // POLLWRNORM, POLLOUT
 		for (i in 0...no)
-			#if (!hxmc.os || hxmc.os == "windows") if (Platform.os() == 2) addWin(o[i], 0x200) else #end add(o[i], 2); // POLLRDBAND, POLLPRI
+			#if (!hxmc.os || hxmc.os == "windows") if (Platform.is(WINDOWS)) addWin(o[i], 0x200) else #end add(o[i], 2); // POLLRDBAND, POLLPRI
 		Rt.rt_wait_fds(p, k, timeout);
 		LibC.free(p);
 	}
@@ -67,14 +67,14 @@ extern class NetCore {
 	// set. Nothing is allocated: the pollfds and rt_wait_fds' scratch are in
 	// a per-thread malloc'ed buffer (pollBuffer), kept for the next call.
 	@:hxmc.unsafe(gc) public static inline function poll(fds:Array<Int>, events:Array<Int>, revents:Array<Int>, n:Int, timeout:Float):Int {
-		var size = Platform.os() == 2 ? 16 : 8, ev = Platform.os() == 2 ? 8 : 4;
-		var p = #if (!hxmc.os || hxmc.os == "windows") Platform.os() == 2 ? WinNet.pollBuffer((size + 4) * n) : #end PosixNet.pollBuffer((size + 4) * n);
+		var size = Platform.is(WINDOWS) ? 16 : 8, ev = Platform.is(WINDOWS) ? 8 : 4;
+		var p = #if (!hxmc.os || hxmc.os == "windows") Platform.is(WINDOWS) ? WinNet.pollBuffer((size + 4) * n) : #end PosixNet.pollBuffer((size + 4) * n);
 		// (Windows: a negative entry, a closed socket's -1, is never ready, as
 		// POSIX poll ignores it)
 		for (i in 0...n) {
 			var e = events[i];
 			#if (!hxmc.os || hxmc.os == "windows")
-			if (Platform.os() == 2) {
+			if (Platform.is(WINDOWS)) {
 				Mem.setI64(p, size * i, WinNet.sock(fds[i]));
 				e = ((e & 1) != 0 ? 0x100 : 0) | ((e & 2) != 0 ? 0x200 : 0) | ((e & 4) != 0 ? 0x10 : 0);
 			} else
@@ -91,14 +91,14 @@ extern class NetCore {
 		if (r >= 0)
 			for (i in 0...n) {
 				var e = Mem.getU16(p, size * i + ev + 2);
-				if (Platform.os() == 2) {
+				if (Platform.is(WINDOWS)) {
 					if (fds[i] < 0) e = 0;
 					e = ((e & 0x100) != 0 ? 1 : 0) | ((e & 0x200) != 0 ? 2 : 0) | ((e & 0x10) != 0 ? 4 : 0) | ((e & 1) != 0 ? 8 : 0) | ((e & 2) != 0 ? 16 : 0) | ((e & 4) != 0 ? 32 : 0);
 				}
 				revents[i] = e;
 			}
 		if (r < 0) {
-			#if (!hxmc.os || hxmc.os == "windows") if (Platform.os() == 2) WinNet.setLast(err) else #end PosixNet.netErrno = err;
+			#if (!hxmc.os || hxmc.os == "windows") if (Platform.is(WINDOWS)) WinNet.setLast(err) else #end PosixNet.netErrno = err;
 		}
 		return r;
 	}
@@ -107,13 +107,13 @@ extern class NetCore {
 	// (a spin lock: Names.spin[0], Windows' Names.spin[4]), in a safe region
 	// (they may block on the network), results copied out under the lock
 	@:hxmc.unsafe(gc) public static inline function lockResolver() {
-		var l = Platform.os() == 2 ? Names.spin.add(16) : Names.spin;
+		var l = Platform.is(WINDOWS) ? Names.spin.add(16) : Names.spin;
 		while (Atomic.cas32(l, 0, 1) != 0)
-			#if (!hxmc.os || hxmc.os == "windows") if (Platform.os() == 2) Win32.Sleep(0) else #end Posix.sched_yield();
+			#if (!hxmc.os || hxmc.os == "windows") if (Platform.is(WINDOWS)) Win32.Sleep(0) else #end Posix.sched_yield();
 	}
 
 	@:hxmc.unsafe(gc) public static inline function unlockResolver()
-		Atomic.store32(Platform.os() == 2 ? Names.spin.add(16) : Names.spin, 0);
+		Atomic.store32(Platform.is(WINDOWS) ? Names.spin.add(16) : Names.spin, 0);
 
 	// the host-order IPv4 address of n, with 1 << 32 set when found (struct
 	// hostent: h_name, h_aliases, h_addrtype and h_length, ints, Windows'
@@ -121,9 +121,9 @@ extern class NetCore {
 	@:hxmc.unsafe(gc) public static inline function lookup(n:Ptr):I64 {
 		var r:I64 = 0;
 		var region = Leaf.rt_blocking_enter();
-		#if (!hxmc.os || hxmc.os == "windows") if (Platform.os() == 2) WinNet.lockResolver() else #end PosixNet.lockResolver();
-		var h = #if (!hxmc.os || hxmc.os == "windows") Platform.os() == 2 ? Winsock.gethostbyname(n) : #end Posix.gethostbyname(n);
-		if (!h.isNull() && (Platform.os() == 2 ? Mem.getI16(h, 16) : Mem.getI32(h, 16)) == 2) {
+		#if (!hxmc.os || hxmc.os == "windows") if (Platform.is(WINDOWS)) WinNet.lockResolver() else #end PosixNet.lockResolver();
+		var h = #if (!hxmc.os || hxmc.os == "windows") Platform.is(WINDOWS) ? Winsock.gethostbyname(n) : #end Posix.gethostbyname(n);
+		if (!h.isNull() && (Platform.is(WINDOWS) ? Mem.getI16(h, 16) : Mem.getI32(h, 16)) == 2) {
 			var list = Mem.getPtr(h, 24);
 			var a = Mem.getPtr(list, 0);
 			if (!a.isNull()) {
@@ -131,7 +131,7 @@ extern class NetCore {
 				r = ((1 : I64) << 32) | ((ip : I64) & (((1 : I64) << 32) - 1));
 			}
 		}
-		#if (!hxmc.os || hxmc.os == "windows") if (Platform.os() == 2) WinNet.unlockResolver() else #end PosixNet.unlockResolver();
+		#if (!hxmc.os || hxmc.os == "windows") if (Platform.is(WINDOWS)) WinNet.unlockResolver() else #end PosixNet.unlockResolver();
 		Regions.end(region);
 		return r;
 	}
@@ -145,10 +145,10 @@ extern class NetCore {
 		Mem.setI8(a, 3, ip);
 		var name = Ptr.nil();
 		var region = Leaf.rt_blocking_enter();
-		#if (!hxmc.os || hxmc.os == "windows") if (Platform.os() == 2) WinNet.lockResolver() else #end PosixNet.lockResolver();
-		var h = #if (!hxmc.os || hxmc.os == "windows") Platform.os() == 2 ? Winsock.gethostbyaddr(a, 4, 2) : #end Posix.gethostbyaddr(a, 4, 2);
-		if (!h.isNull() && !Mem.getPtr(h, 0).isNull()) name = #if (!hxmc.os || hxmc.os == "windows") Platform.os() == 2 ? Winsock._strdup(Mem.getPtr(h, 0)) : #end Posix.strdup(Mem.getPtr(h, 0));
-		#if (!hxmc.os || hxmc.os == "windows") if (Platform.os() == 2) WinNet.unlockResolver() else #end PosixNet.unlockResolver();
+		#if (!hxmc.os || hxmc.os == "windows") if (Platform.is(WINDOWS)) WinNet.lockResolver() else #end PosixNet.lockResolver();
+		var h = #if (!hxmc.os || hxmc.os == "windows") Platform.is(WINDOWS) ? Winsock.gethostbyaddr(a, 4, 2) : #end Posix.gethostbyaddr(a, 4, 2);
+		if (!h.isNull() && !Mem.getPtr(h, 0).isNull()) name = #if (!hxmc.os || hxmc.os == "windows") Platform.is(WINDOWS) ? Winsock._strdup(Mem.getPtr(h, 0)) : #end Posix.strdup(Mem.getPtr(h, 0));
+		#if (!hxmc.os || hxmc.os == "windows") if (Platform.is(WINDOWS)) WinNet.unlockResolver() else #end PosixNet.unlockResolver();
 		Regions.end(region);
 		return name;
 	}

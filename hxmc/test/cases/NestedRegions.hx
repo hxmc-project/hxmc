@@ -48,7 +48,7 @@ class NestedRegions {
 			Blocking.leave(r);
 		});
 		run("@:hxmc.blocking call", () -> Inner.strlenBlocking(Mem.cstr("abc")));
-		run("extern call", () -> Mem.os() == 2 ? Inner.GetCurrentProcessId() : Inner.getpid());
+		run("extern call", () -> hxmc.Platform.is(WINDOWS) ? Inner.GetCurrentProcessId() : Inner.getpid());
 		run("three deep", () -> {
 			var a = Blocking.enter();
 			var b = Blocking.enter();

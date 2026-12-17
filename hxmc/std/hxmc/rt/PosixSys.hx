@@ -20,11 +20,11 @@ import hxmc.rt.PosixApi;
 // runtime's scheduler (rt_wait_fd, safe regions: Threads.hx).
 class PosixSys {
 	static inline function mac():Bool
-		return Platform.os() == 1;
+		return Platform.is(MACOS);
 
 	// macOS x86-64: the 64-bit-inode variants of stat and readdir (as its headers name them)
 	static inline function inode64():Bool
-		return Platform.target() == 2;
+		return Platform.is(MACOS_X86_64);
 
 	@:hxmc.unsafe(gc) static inline function threads():Int
 		return Mem.getI32(Mem.sym("rt_nthreads"), 0);
@@ -96,7 +96,7 @@ class PosixSys {
 
 	// the address of the C library's environ
 	@:hxmc.unsafe static function environAddr():Ptr
-		return mac() ? Posix._NSGetEnviron() : Platform.target() >= 9 ? Start.environ : Mem.sym("environ");
+		return mac() ? Posix._NSGetEnviron() : Platform.isAndroid() ? Start.environ : Mem.sym("environ");
 
 	@:hxmc.unsafe(gc) public static function environ():Array<String> {
 		var env = Mem.getPtr(environAddr(), 0);
@@ -182,7 +182,7 @@ class PosixSys {
 		Os.exiting(code);
 		// (Android: the process ends without the other libraries' destructors,
 		// which the system's threads, EGL's among them, may still need)
-		if (Platform.target() >= 9) Os.exit(code) else Posix.exit(code);
+		if (Platform.isAndroid()) Os.exit(code) else Posix.exit(code);
 	}
 
 	@:hxmc.kernel public static function time():Float {
@@ -364,7 +364,7 @@ class PosixSys {
 		return 144;
 
 	@:hxmc.unsafe(gc) static inline function stMode(st:Ptr):Int
-		return mac() ? Mem.getU16(st, 4) : Platform.arm() ? Mem.getI32(st, 16) : Mem.getI32(st, 24);
+		return mac() ? Mem.getU16(st, 4) : Platform.is(ARM64) ? Mem.getI32(st, 16) : Mem.getI32(st, 24);
 
 	@:hxmc.unsafe(gc) static inline function stSize(st:Ptr):I64
 		return mac() ? Mem.getI64(st, 96) : Mem.getI64(st, 48);
@@ -527,7 +527,7 @@ class PosixSys {
 				u(Mem.getI32(st, 20)), u(Mem.getI32(st, 16)), f(Mem.getI64(st, 32)), f(Mem.getI64(st, 48)), f(Mem.getI64(st, 64)), u(Mem.getI32(st, 0)),
 				f(Mem.getI64(st, 8)), Mem.getU16(st, 6), u(Mem.getI32(st, 24)), f(Mem.getI64(st, 96)), Mem.getU16(st, 4)
 			];
-		if (Platform.arm())
+		if (Platform.is(ARM64))
 			return [
 				u(Mem.getI32(st, 28)), u(Mem.getI32(st, 24)), f(Mem.getI64(st, 72)), f(Mem.getI64(st, 88)), f(Mem.getI64(st, 104)), f(Mem.getI64(st, 0)),
 				f(Mem.getI64(st, 8)), u(Mem.getI32(st, 20)), f(Mem.getI64(st, 32)), f(Mem.getI64(st, 48)), u(Mem.getI32(st, 16))

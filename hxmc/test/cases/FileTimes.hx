@@ -37,7 +37,7 @@ class FileTimes {
 		var coarse = a[3] == 0 && b[3] == 0;
 		Sys.println("later: " + (b[2] > a[2] || (b[2] == a[2] && (b[3] > a[3] || coarse))));
 		// 2020-09-13T12:26:41.25Z
-		if (Mem.os() == 2) setWindows(F, 1600000001, 250000000) else if (Sys.systemName() != "Wasi")
+		if (hxmc.Platform.is(WINDOWS)) setWindows(F, 1600000001, 250000000) else if (Sys.systemName() != "Wasi")
 			Sys.command("touch", ["-d", "2020-09-13T12:26:41.25Z", F]);
 		var c = Sys.systemName() == "Wasi" ? [1600000001.0, 250000000, 1600000001, 250000000] : NativeSys.statTimes(F);
 		Sys.println("set: " + c[0] + " " + c[1] + " " + c[2] + " " + c[3]);
