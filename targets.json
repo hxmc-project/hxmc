@@ -1,8 +1,8 @@
 {
  "meta": {
-  "date": "2026-12-17T10:03:17",
-  "commit": "35b2ec5",
-  "cpu": "AMD EPYC 7763 64-Core Processor / Intel(R) Xeon(R) 6973P-C / AMD EPYC 9V74 80-Core Processor / AMD EPYC 9V45 96-Core Processor",
+  "date": "2026-12-18T09:49:07",
+  "commit": "370d0bf",
+  "cpu": "AMD EPYC 9V74 80-Core Processor / Intel(R) Xeon(R) 6975P-C",
   "cores": 4,
   "runs": 3,
   "modes": ["seq","par"],
@@ -10,28 +10,28 @@
   "reference": "5.0.0-preview.1",
   "platform": "Linux-7.0.0-1020-azure-x86_64",
   "runner": "ubuntu24 20261129.29.1",
-  "run_url": "https://github.com/hxmc-project/hxmc/actions/runs/50026118832",
+  "run_url": "https://github.com/hxmc-project/hxmc/actions/runs/50269094736",
   "machines": [{
     "shard": 0,
-    "cpu": "AMD EPYC 7763 64-Core Processor",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
     "cores": 4,
     "runner": "ubuntu24 20261129.29.1",
     "rows": ["formatter/jvm","formatter/js","self/jvm","self/js"]
    }, {
     "shard": 1,
-    "cpu": "Intel(R) Xeon(R) 6973P-C",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
     "cores": 4,
     "runner": "ubuntu24 20261129.29.1",
     "rows": ["formatter/hlc","formatter/hxb","formatter/lua","self/hlc","self/hxb","self/lua"]
    }, {
     "shard": 2,
-    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "cpu": "Intel(R) Xeon(R) 6975P-C",
     "cores": 4,
     "runner": "ubuntu24 20261129.29.1",
     "rows": ["formatter/cpp","formatter/neko","formatter/swf","self/cpp","self/neko","self/swf"]
    }, {
     "shard": 3,
-    "cpu": "AMD EPYC 9V45 96-Core Processor",
+    "cpu": "Intel(R) Xeon(R) 6975P-C",
     "cores": 4,
     "runner": "ubuntu24 20261129.29.1",
     "rows": ["formatter/hl","formatter/python","formatter/php","self/hl","self/python","self/php"]
@@ -42,16 +42,16 @@
    "project": "formatter",
    "target": "hxb",
    "reference": {
-    "cpu": 0.57,
-    "wall": 0.577777,
-    "rss_mb": 127.839844,
+    "cpu": 0.54,
+    "wall": 0.559909,
+    "rss_mb": 127.816406,
     "status": "ok",
     "members": 312,
     "bytes": 2355196
    },
    "port": {
-    "cpu": 0.47,
-    "wall": 0.479751,
+    "cpu": 0.5,
+    "wall": 0.500295,
     "rss_mb": 91.84375,
     "status": "ok",
     "members": 312,
@@ -60,17 +60,17 @@
    "identical": true,
    "parallel": {
     "reference": {
-     "cpu": 0.73,
-     "wall": 0.493538,
-     "rss_mb": 142.679688,
+     "cpu": 0.7,
+     "wall": 0.477731,
+     "rss_mb": 143.335938,
      "status": "ok",
      "members": 312,
      "bytes": 2355196
     },
     "port": {
-     "cpu": 0.61,
-     "wall": 0.450319,
-     "rss_mb": 136.09375,
+     "cpu": 0.65,
+     "wall": 0.494878,
+     "rss_mb": 135.59375,
      "status": "ok",
      "members": 312,
      "bytes": 2355196
@@ -89,16 +89,16 @@
    "project": "formatter",
    "target": "js",
    "reference": {
-    "cpu": 0.7,
-    "wall": 0.718591,
-    "rss_mb": 134.265625,
+    "cpu": 0.65,
+    "wall": 0.663037,
+    "rss_mb": 134.175781,
     "status": "ok",
     "members": 1,
     "bytes": 622936
    },
    "port": {
-    "cpu": 0.83,
-    "wall": 0.705244,
+    "cpu": 0.72,
+    "wall": 0.576114,
     "rss_mb": 111.21875,
     "status": "ok",
     "members": 1,
@@ -107,17 +107,17 @@
    "identical": true,
    "parallel": {
     "reference": {
-     "cpu": 0.89,
-     "wall": 0.669577,
-     "rss_mb": 147.316406,
+     "cpu": 0.79,
+     "wall": 0.598986,
+     "rss_mb": 146.53125,
      "status": "ok",
      "members": 1,
      "bytes": 622936
     },
     "port": {
-     "cpu": 0.97,
-     "wall": 0.673258,
-     "rss_mb": 150.71875,
+     "cpu": 0.82,
+     "wall": 0.5468,
+     "rss_mb": 150.96875,
      "status": "ok",
      "members": 1,
      "bytes": 622936
@@ -130,16 +130,16 @@
    "project": "formatter",
    "target": "lua",
    "reference": {
-    "cpu": 0.57,
-    "wall": 0.5805,
-    "rss_mb": 130.035156,
+    "cpu": 0.55,
+    "wall": 0.564584,
+    "rss_mb": 129.996094,
     "status": "ok",
     "members": 1,
     "bytes": 880705
    },
    "port": {
-    "cpu": 0.48,
-    "wall": 0.485423,
+    "cpu": 0.49,
+    "wall": 0.487666,
     "rss_mb": 96.46875,
     "status": "ok",
     "members": 1,
@@ -148,17 +148,17 @@
    "identical": true,
    "parallel": {
     "reference": {
-     "cpu": 0.73,
-     "wall": 0.539101,
-     "rss_mb": 141.527344,
+     "cpu": 0.68,
+     "wall": 0.512166,
+     "rss_mb": 141.726563,
      "status": "ok",
      "members": 1,
      "bytes": 880705
     },
     "port": {
-     "cpu": 0.59,
-     "wall": 0.438966,
-     "rss_mb": 140.96875,
+     "cpu": 0.61,
+     "wall": 0.471594,
+     "rss_mb": 141.59375,
      "status": "ok",
      "members": 1,
      "bytes": 880705
@@ -171,16 +171,16 @@
    "project": "formatter",
    "target": "python",
    "reference": {
-    "cpu": 0.53,
-    "wall": 0.540409,
-    "rss_mb": 142.667969,
+    "cpu": 0.55,
+    "wall": 0.559199,
+    "rss_mb": 142.644531,
     "status": "ok",
     "members": 1,
     "bytes": 875549
    },
    "port": {
-    "cpu": 0.45,
-    "wall": 0.449337,
+    "cpu": 0.47,
+    "wall": 0.470058,
     "rss_mb": 100.46875,
     "status": "ok",
     "members": 1,
@@ -189,17 +189,17 @@
    "identical": true,
    "parallel": {
     "reference": {
-     "cpu": 0.65,
-     "wall": 0.46942,
-     "rss_mb": 154.726563,
+     "cpu": 0.7,
+     "wall": 0.501258,
+     "rss_mb": 153.199219,
      "status": "ok",
      "members": 1,
      "bytes": 875549
     },
     "port": {
-     "cpu": 0.58,
-     "wall": 0.444634,
-     "rss_mb": 151.21875,
+     "cpu": 0.59,
+     "wall": 0.441209,
+     "rss_mb": 151.46875,
      "status": "ok",
      "members": 1,
      "bytes": 875549
@@ -212,16 +212,16 @@
    "project": "formatter",
    "target": "php",
    "reference": {
-    "cpu": 0.5,
-    "wall": 0.514067,
-    "rss_mb": 138.671875,
+    "cpu": 0.52,
+    "wall": 0.537559,
+    "rss_mb": 138.636719,
     "status": "ok",
     "members": 212,
     "bytes": 1983490
    },
    "port": {
-    "cpu": 0.46,
-    "wall": 0.461054,
+    "cpu": 0.45,
+    "wall": 0.44715,
     "rss_mb": 96.21875,
     "status": "ok",
     "members": 212,
@@ -230,16 +230,16 @@
    "identical": true,
    "parallel": {
     "reference": {
-     "cpu": 0.65,
-     "wall": 0.489344,
-     "rss_mb": 149.917969,
+     "cpu": 0.67,
+     "wall": 0.489079,
+     "rss_mb": 150.257813,
      "status": "ok",
      "members": 212,
      "bytes": 1983490
     },
     "port": {
-     "cpu": 0.6,
-     "wall": 0.461504,
+     "cpu": 0.57,
+     "wall": 0.425699,
      "rss_mb": 147.09375,
      "status": "ok",
      "members": 212,
@@ -253,16 +253,16 @@
    "project": "formatter",
    "target": "neko",
    "reference": {
-    "cpu": 0.63,
-    "wall": 0.640726,
-    "rss_mb": 146.570313,
+    "cpu": 0.54,
+    "wall": 0.551038,
+    "rss_mb": 146.582031,
     "status": "ok",
     "members": 1,
     "bytes": 421063
    },
    "port": {
-    "cpu": 0.55,
-    "wall": 0.543531,
+    "cpu": 0.44,
+    "wall": 0.43361,
     "rss_mb": 110.59375,
     "status": "ok",
     "members": 1,
@@ -271,17 +271,17 @@
    "identical": true,
    "parallel": {
     "reference": {
-     "cpu": 0.74,
-     "wall": 0.549983,
-     "rss_mb": 155.492188,
+     "cpu": 0.66,
+     "wall": 0.489563,
+     "rss_mb": 156.578125,
      "status": "ok",
      "members": 1,
      "bytes": 421063
     },
     "port": {
-     "cpu": 0.72,
-     "wall": 0.52869,
-     "rss_mb": 177.09375,
+     "cpu": 0.58,
+     "wall": 0.421739,
+     "rss_mb": 176.21875,
      "status": "ok",
      "members": 1,
      "bytes": 421063
@@ -294,16 +294,16 @@
    "project": "formatter",
    "target": "hl",
    "reference": {
-    "cpu": 0.6,
-    "wall": 0.615949,
-    "rss_mb": 145.410156,
+    "cpu": 0.62,
+    "wall": 0.628679,
+    "rss_mb": 145.378906,
     "status": "ok",
     "members": 1,
     "bytes": 351073
    },
    "port": {
-    "cpu": 0.52,
-    "wall": 0.517715,
+    "cpu": 0.55,
+    "wall": 0.549478,
     "rss_mb": 120.34375,
     "status": "ok",
     "members": 1,
@@ -312,17 +312,17 @@
    "identical": true,
    "parallel": {
     "reference": {
-     "cpu": 0.75,
-     "wall": 0.467901,
-     "rss_mb": 160.71875,
+     "cpu": 0.84,
+     "wall": 0.516936,
+     "rss_mb": 162.644531,
      "status": "ok",
      "members": 1,
      "bytes": 351073
     },
     "port": {
-     "cpu": 0.69,
-     "wall": 0.441074,
-     "rss_mb": 167.96875,
+     "cpu": 0.74,
+     "wall": 0.45468,
+     "rss_mb": 168.21875,
      "status": "ok",
      "members": 1,
      "bytes": 351073
@@ -335,16 +335,16 @@
    "project": "formatter",
    "target": "hlc",
    "reference": {
-    "cpu": 0.8,
-    "wall": 0.806573,
-    "rss_mb": 166.683594,
+    "cpu": 0.76,
+    "wall": 0.779589,
+    "rss_mb": 167.113281,
     "status": "ok",
     "members": 452,
     "bytes": 4458753
    },
    "port": {
-    "cpu": 0.67,
-    "wall": 0.664824,
+    "cpu": 0.7,
+    "wall": 0.683068,
     "rss_mb": 122.21875,
     "status": "ok",
     "members": 452,
@@ -353,17 +353,17 @@
    "identical": true,
    "parallel": {
     "reference": {
-     "cpu": 1.07,
-     "wall": 0.635535,
-     "rss_mb": 180.417969,
+     "cpu": 1.01,
+     "wall": 0.609178,
+     "rss_mb": 180.476563,
      "status": "ok",
      "members": 452,
      "bytes": 4458722
     },
     "port": {
      "cpu": 0.95,
-     "wall": 0.608518,
-     "rss_mb": 178.324219,
+     "wall": 0.630956,
+     "rss_mb": 178.558594,
      "status": "ok",
      "members": 452,
      "bytes": 4458722
@@ -376,17 +376,17 @@
    "project": "formatter",
    "target": "cpp",
    "reference": {
-    "cpu": 0.74,
-    "wall": 0.748255,
-    "rss_mb": 136.90625,
+    "cpu": 0.6,
+    "wall": 0.609554,
+    "rss_mb": 137.042969,
     "status": "ok",
     "members": 399,
     "bytes": 3965850
    },
    "port": {
-    "cpu": 0.68,
-    "wall": 0.680231,
-    "rss_mb": 97.71875,
+    "cpu": 0.54,
+    "wall": 0.54058,
+    "rss_mb": 97.683594,
     "status": "ok",
     "members": 399,
     "bytes": 3965850
@@ -394,17 +394,17 @@
    "identical": true,
    "parallel": {
     "reference": {
-     "cpu": 0.83,
-     "wall": 0.638059,
-     "rss_mb": 148.246094,
+     "cpu": 0.72,
+     "wall": 0.541262,
+     "rss_mb": 148.992188,
      "status": "ok",
      "members": 399,
      "bytes": 3965828
     },
     "port": {
-     "cpu": 0.8,
-     "wall": 0.671878,
-     "rss_mb": 147.46875,
+     "cpu": 0.66,
+     "wall": 0.529758,
+     "rss_mb": 145.71875,
      "status": "ok",
      "members": 399,
      "bytes": 3965828
@@ -417,17 +417,17 @@
    "project": "formatter",
    "target": "jvm",
    "reference": {
-    "cpu": 1.2,
-    "wall": 1.212717,
-    "rss_mb": 181.851563,
+    "cpu": 1.15,
+    "wall": 1.172589,
+    "rss_mb": 181.875,
     "status": "ok",
     "members": 727,
     "bytes": 1709594
    },
    "port": {
-    "cpu": 1.38,
-    "wall": 1.192179,
-    "rss_mb": 138.027344,
+    "cpu": 1.2,
+    "wall": 1.002401,
+    "rss_mb": 137.917969,
     "status": "ok",
     "members": 727,
     "bytes": 1709594
@@ -435,23 +435,23 @@
    "identical": true,
    "parallel": {
     "reference": {
-     "cpu": 1.57,
-     "wall": 1.029712,
-     "rss_mb": 203.4375,
+     "cpu": 1.37,
+     "wall": 0.93139,
+     "rss_mb": 203.378906,
      "status": "ok",
      "members": 727,
-     "bytes": 1709594
+     "bytes": 1709596
     },
     "port": {
-     "cpu": 1.7,
-     "wall": 1.058826,
-     "rss_mb": 185.09375,
+     "cpu": 1.44,
+     "wall": 0.898709,
+     "rss_mb": 184.90625,
      "status": "ok",
      "members": 727,
      "bytes": 1709647
     },
     "identical": false,
-    "diff": "53 of 728 differ: formatter/codedata/ParsedCode.class, formatter/marker/MarkEmptyLines.class, formatter/marker/MarkTokenText.class",
+    "diff": "55 of 728 differ: formatter/Formatter.class, formatter/codedata/ParsedCode.class, formatter/marker/MarkEmptyLines.class",
     "reference_stable": false,
     "port_stable": false,
     "reference_repeats": false,
@@ -474,17 +474,17 @@
    "project": "self",
    "target": "hxb",
    "reference": {
-    "cpu": 6.54,
-    "wall": 6.568666,
-    "rss_mb": 1110.25,
+    "cpu": 6.19,
+    "wall": 6.228918,
+    "rss_mb": 1110.226563,
     "status": "ok",
     "members": 527,
     "bytes": 17387569
    },
    "port": {
-    "cpu": 4.82,
-    "wall": 4.679583,
-    "rss_mb": 503.640625,
+    "cpu": 4.64,
+    "wall": 4.498818,
+    "rss_mb": 503.566406,
     "status": "ok",
     "members": 527,
     "bytes": 17387569
@@ -492,17 +492,17 @@
    "identical": true,
    "parallel": {
     "reference": {
-     "cpu": 9.07,
-     "wall": 4.667755,
-     "rss_mb": 1149.949219,
+     "cpu": 8.45,
+     "wall": 4.377501,
+     "rss_mb": 1154.816406,
      "status": "ok",
      "members": 527,
      "bytes": 17387569
     },
     "port": {
-     "cpu": 6.33,
-     "wall": 3.565397,
-     "rss_mb": 562.429688,
+     "cpu": 5.89,
+     "wall": 3.343061,
+     "rss_mb": 560.804688,
      "status": "ok",
      "members": 527,
      "bytes": 17387569
@@ -541,17 +541,17 @@
    "project": "self",
    "target": "python",
    "reference": {
-    "cpu": 6.8,
-    "wall": 6.886815,
-    "rss_mb": 1982.253906,
+    "cpu": 7.32,
+    "wall": 7.349276,
+    "rss_mb": 1982.292969,
     "status": "ok",
     "members": 1,
     "bytes": 19836920
    },
    "port": {
-    "cpu": 4.75,
-    "wall": 4.574764,
-    "rss_mb": 771.125,
+    "cpu": 5.31,
+    "wall": 5.137006,
+    "rss_mb": 771.128906,
     "status": "ok",
     "members": 1,
     "bytes": 19836920
@@ -559,17 +559,17 @@
    "identical": true,
    "parallel": {
     "reference": {
-     "cpu": 9.07,
-     "wall": 5.276926,
-     "rss_mb": 12.461665,
+     "cpu": 9.83,
+     "wall": 5.652193,
+     "rss_mb": 25.840571,
      "status": "ok",
      "members": 1,
      "bytes": 19836920
     },
     "port": {
-     "cpu": 6.16,
-     "wall": 3.835003,
-     "rss_mb": 763.726563,
+     "cpu": 6.61,
+     "wall": 4.15869,
+     "rss_mb": 761.988281,
      "status": "ok",
      "members": 1,
      "bytes": 19836920
@@ -592,16 +592,16 @@
    "project": "self",
    "target": "neko",
    "reference": {
-    "cpu": 7.74,
-    "wall": 7.775517,
-    "rss_mb": 1513.035156,
+    "cpu": 7.09,
+    "wall": 7.112358,
+    "rss_mb": 1513.097656,
     "status": "ok",
     "members": 1,
     "bytes": 7798120
    },
    "port": {
-    "cpu": 6.1,
-    "wall": 5.860723,
+    "cpu": 5.22,
+    "wall": 5.00723,
     "rss_mb": 1052.671875,
     "status": "ok",
     "members": 1,
@@ -610,17 +610,17 @@
    "identical": true,
    "parallel": {
     "reference": {
-     "cpu": 10.15,
-     "wall": 6.197733,
-     "rss_mb": 1644.382813,
+     "cpu": 9.33,
+     "wall": 5.583457,
+     "rss_mb": 1650.492188,
      "status": "ok",
      "members": 1,
      "bytes": 7798120
     },
     "port": {
-     "cpu": 7.8,
-     "wall": 4.748965,
-     "rss_mb": 1072.6875,
+     "cpu": 6.93,
+     "wall": 4.115873,
+     "rss_mb": 1070.484375,
      "status": "ok",
      "members": 1,
      "bytes": 7798120
@@ -633,17 +633,17 @@
    "project": "self",
    "target": "hl",
    "reference": {
-    "cpu": 7.74,
-    "wall": 7.764917,
-    "rss_mb": 1369.679688,
+    "cpu": 8.5,
+    "wall": 8.510011,
+    "rss_mb": 1369.941406,
     "status": "ok",
     "members": 1,
     "bytes": 6845487
    },
    "port": {
-    "cpu": 6.49,
-    "wall": 6.145369,
-    "rss_mb": 1174.324219,
+    "cpu": 7.03,
+    "wall": 6.703213,
+    "rss_mb": 1174.285156,
     "status": "ok",
     "members": 1,
     "bytes": 6845487
@@ -651,17 +651,17 @@
    "identical": true,
    "parallel": {
     "reference": {
-     "cpu": 11.77,
-     "wall": 5.258427,
-     "rss_mb": 1714.316406,
+     "cpu": 12.83,
+     "wall": 5.675984,
+     "rss_mb": 1704.101563,
      "status": "ok",
      "members": 1,
      "bytes": 6845487
     },
     "port": {
-     "cpu": 9.31,
-     "wall": 4.208939,
-     "rss_mb": 49.082758,
+     "cpu": 10.22,
+     "wall": 4.511879,
+     "rss_mb": 1247.347656,
      "status": "ok",
      "members": 1,
      "bytes": 6845487
@@ -674,17 +674,17 @@
    "project": "self",
    "target": "hlc",
    "reference": {
-    "cpu": 11.38,
-    "wall": 11.401515,
-    "rss_mb": 1819.246094,
+    "cpu": 10.69,
+    "wall": 10.805246,
+    "rss_mb": 1819.398438,
     "status": "ok",
     "members": 3154,
     "bytes": 74260948
    },
    "port": {
-    "cpu": 9.84,
-    "wall": 9.432976,
-    "rss_mb": 1734.964844,
+    "cpu": 9.57,
+    "wall": 9.165818,
+    "rss_mb": 1734.984375,
     "status": "ok",
     "members": 3154,
     "bytes": 74260948
@@ -692,17 +692,17 @@
    "identical": true,
    "parallel": {
     "reference": {
-     "cpu": 16.78,
-     "wall": 7.595511,
-     "rss_mb": 2101.339844,
+     "cpu": 15.19,
+     "wall": 6.877409,
+     "rss_mb": 2092.265625,
      "status": "ok",
      "members": 3154,
      "bytes": 74260917
     },
     "port": {
-     "cpu": 14.42,
-     "wall": 7.042185,
-     "rss_mb": 45.547602,
+     "cpu": 13.27,
+     "wall": 6.540338,
+     "rss_mb": 46.035883,
      "status": "ok",
      "members": 3154,
      "bytes": 74260917
@@ -715,17 +715,17 @@
    "project": "self",
    "target": "cpp",
    "reference": {
-    "cpu": 9.02,
-    "wall": 9.11823,
-    "rss_mb": 1342.117188,
+    "cpu": 8.19,
+    "wall": 8.21788,
+    "rss_mb": 1342.160156,
     "status": "ok",
     "members": 3173,
     "bytes": 66680515
    },
    "port": {
-    "cpu": 7.27,
-    "wall": 7.081496,
-    "rss_mb": 677.640625,
+    "cpu": 6.56,
+    "wall": 6.393016,
+    "rss_mb": 677.652344,
     "status": "ok",
     "members": 3173,
     "bytes": 66680515
@@ -733,17 +733,17 @@
    "identical": true,
    "parallel": {
     "reference": {
-     "cpu": 11.53,
-     "wall": 6.996792,
-     "rss_mb": 1428.488281,
+     "cpu": 10.56,
+     "wall": 6.286764,
+     "rss_mb": 1436.589844,
      "status": "ok",
      "members": 3173,
      "bytes": 66680493
     },
     "port": {
-     "cpu": 8.92,
-     "wall": 6.276326,
-     "rss_mb": 693.78125,
+     "cpu": 7.87,
+     "wall": 5.473647,
+     "rss_mb": 696.03125,
      "status": "ok",
      "members": 3173,
      "bytes": 66680493
@@ -756,17 +756,17 @@
    "project": "self",
    "target": "jvm",
    "reference": {
-    "cpu": 17.15,
-    "wall": 17.24118,
-    "rss_mb": 1364.1875,
+    "cpu": 14.78,
+    "wall": 14.851872,
+    "rss_mb": 1364.140625,
     "status": "ok",
     "members": 14127,
     "bytes": 31256992
    },
    "port": {
-    "cpu": 17.46,
-    "wall": 15.115725,
-    "rss_mb": 983.296875,
+    "cpu": 14.06,
+    "wall": 11.9496,
+    "rss_mb": 983.335938,
     "status": "ok",
     "members": 14127,
     "bytes": 31256992
@@ -774,23 +774,23 @@
    "identical": true,
    "parallel": {
     "reference": {
-     "cpu": 24.22,
-     "wall": 13.387465,
-     "rss_mb": 1459.378906,
+     "cpu": 19.13,
+     "wall": 10.812092,
+     "rss_mb": 1457.199219,
      "status": "ok",
-     "members": 14125,
-     "bytes": 31259770
+     "members": 14126,
+     "bytes": 31260506
     },
     "port": {
-     "cpu": 22.05,
-     "wall": 11.489617,
-     "rss_mb": 1009.214844,
+     "cpu": 17.56,
+     "wall": 9.2307,
+     "rss_mb": 1003.539063,
      "status": "ok",
      "members": 14127,
-     "bytes": 31257232
+     "bytes": 31256933
     },
     "identical": false,
-    "diff": "1931 of 14153 differ: codegen/Codegen.class, codegen/Converter$Closure_convertField_extractLocalNames_0$Closure_invoke_loop_0.class, codegen/Converter$Closure_convertField_extractLocalNames_0$Closure_invoke_use_0.class",
+    "diff": "1925 of 14151 differ: codegen/Codegen.class, codegen/Converter$Closure_convertField_extractLocalNames_0$Closure_invoke_loop_0.class, codegen/Converter$Closure_convertField_extractLocalNames_0$Closure_invoke_use_0.class",
     "reference_stable": false,
     "port_stable": false,
     "reference_repeats": false,
