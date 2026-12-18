@@ -246,7 +246,7 @@ class Mark {
 		var saved = bits;
 		checked = saved;
 		bits = bits2;
-		LibC.memset(bits, 0, ((pageOf(top) : I64) << PAGE_SHIFT) >> 6);
+		LibC.memset(bits, 0, markedBits());
 		Gc.markRoots = true;
 		Gc.major = true;
 		Gc.scanRoots(false);
@@ -379,9 +379,21 @@ class Mark {
 	@:hxmc.unsafe static inline function idleStart():Bool
 		return used > marked * 3 / 2 || used > Gc.oldEnd.diff(Gc.oldStart) / 2;
 
+	// the mark bits a cycle clears: the pages up to top, and the bit word
+	// holding top's own bit too, which a header constructor that ends the
+	// last live page has (its address is its end, top): left set from the
+	// last cycle, it would never be scanned, and what only it reaches would
+	// be swept while live (HeaderEnumsLow, once the last page ends in one).
+	// Clamped to the bits reserved (top at the region's end).
+	@:hxmc.unsafe static inline function markedBits():I64 {
+		var n = (((pageOf(top) : I64) << PAGE_SHIFT) >> 6) + 8;
+		var cap = Gc.regionBytes >> 6;
+		return n > cap ? cap : n;
+	}
+
 	// the cycle's start (the world stopped, after a minor collection)
 	@:hxmc.unsafe static function start() {
-		LibC.memset(bits, 0, ((pageOf(top) : I64) << PAGE_SHIFT) >> 6);
+		LibC.memset(bits, 0, markedBits());
 		marked = 0;
 		debt = 0;
 		slices = 0;
