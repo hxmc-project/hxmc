@@ -1,6 +1,7 @@
 // what -D js.minify must keep (bundled-min): untyped code that names a
 // local or a type by its name, the tokens whose spaces and line breaks matter
-// (in a split's file too)
+// (in a split's file too); numbers in their shortest text that reads back the same
+// min output has: [60,.5,1e-5,1e21,-.25,1e3,.1,123.456]
 class Named {
 	public function new() {}
 
@@ -59,6 +60,7 @@ class Minified {
 	}
 
 	static function main() {
+		trace([60.0, 0.5, 0.00001, 1e21, -0.25, 1000.0, 0.1000, 123.4560]);
 		tokens(3, 2);
 		var c = new Captures();
 		var first = c.run().then(v -> trace("split " + v));
