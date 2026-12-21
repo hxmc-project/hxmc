@@ -853,8 +853,21 @@ abstract class Generator {
 			tparams: c.clParams,
 			superArgs: c.clSuper == null ? null : c.clSuper.params.toArray(),
 			isAbstract: hasClassFlag(c, CAbstract),
-			interfaces: typed ? [for (i in c.clImplements) TInst(i.cls, i.params)] : null
+			interfaces: typed ? [for (i in c.clImplements) TInst(i.cls, i.params)] : null,
+			inheritedStatics: inheritedStatics(c)
 		};
+	}
+
+	// The names of c's statics that a super class (or its super class, and so on) has a static of too.
+	function inheritedStatics(c:TClass):Null<Array<String>> {
+		if (c.clSuper == null) return null;
+		var mine = [for (f in c.clStatics) f.cfName], out = [];
+		var s = c.clSuper;
+		while (s != null) {
+			for (f in s.cls.clStatics) if (mine.contains(f.cfName) && !out.contains(f.cfName)) out.push(f.cfName);
+			s = s.cls.clSuper;
+		}
+		return out.length == 0 ? null : out;
 	}
 
 	// ------------------------------------------------------------------ properties as JavaScript's (Properties)
@@ -1222,7 +1235,8 @@ abstract class Generator {
 				tparams: d.tparams,
 				superArgs: d.superArgs,
 				isAbstract: d.isAbstract,
-				interfaces: d.interfaces
+				interfaces: d.interfaces,
+				inheritedStatics: d.inheritedStatics
 			};
 			body.push(classStatement(item, cls));
 		}

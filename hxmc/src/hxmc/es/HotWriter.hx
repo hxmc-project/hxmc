@@ -299,7 +299,7 @@ class HotWriter extends ModuleWriter {
 		if (superClass != null) take(superClass);
 		return ex(ECall(hotStatic("cls"), [
 			self,
-			ex(EClass({name: new Sym(SLocal, d.name.name + "$hot"), superClass: d.superClass, members: fresh})),
+			ex(EClass({name: new Sym(SLocal, d.name.name + "$hot"), superClass: d.superClass, members: fresh, inheritedStatics: d.inheritedStatics})),
 			ex(EObject(o))
 		]));
 	}

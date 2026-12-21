@@ -403,14 +403,20 @@ class Printer {
 			case MField(k, v, true, _):
 				var t = target(k);
 				var value = v == null ? ex(EUndefined) : v;
-				// A static field is defined, not assigned: assigning would run an inherited static setter, or fail on a function's
-				// own `name` or `length`. Only a named static of a subclass, or one named like those, needs that spelled out.
-				var name = switch k {
-					case KName(n) | KString(n): n;
-					case KField(n, ns): fname(n, ns);
-					case _: null;
+				// A static field is defined, not assigned, where assigning could go wrong: it would run a static setter a super class
+				// has of that name, or fail on a super class's read-only one, or on the function's own `name` or `length`. So only a
+				// static a super class has too (see ClassDecl's inheritedStatics), or one named like those, needs that spelled out.
+				var name = null, haxeName = null;
+				switch k {
+					case KName(n) | KString(n):
+						name = haxeName = n;
+					case KField(n, ns):
+						name = fname(n, ns);
+						haxeName = n;
+					case _:
 				}
-				var set = if (name != null && (c.superClass != null || ["name", "length", "caller", "arguments"].contains(name)))
+				var inherited = c.inheritedStatics != null && haxeName != null && c.inheritedStatics.contains(haxeName);
+				var set = if (name != null && (inherited || ["name", "length", "caller", "arguments"].contains(name)))
 					ex(ERaw([
 						RText("Object.defineProperty("), RValue(ex(EId(c.name))), RText(", "), RValue(ex(EStr(name))), RText(", { value: "), RValue(value),
 						RText(", writable: true, enumerable: true, configurable: true })")
