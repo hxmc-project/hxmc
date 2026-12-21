@@ -578,6 +578,8 @@ abstract class Generator {
 				props.reflected(t);
 			case URefer(path):
 				refs.set(path, true);
+			case UClassNamed(c, subclasses):
+				classNamed(c, subclasses);
 			case USplitDone(split, caller):
 				// the caller also imports the runtime and the @:jsRequire modules the split used
 				if (rtFiles.exists(split)) rtFiles.set(caller, true);
@@ -685,6 +687,25 @@ abstract class Generator {
 	}
 
 	public function refer(path:String):Void refs.set(path, true);
+
+	// The classes Type.getClassName asks their names, where the code says which (Lower's askedClass()): with `true`, any
+	// class extending it too. (Code asking a class not known there refers to js.Boot.__className: every class then.)
+	final namedClasses = new Map<TClass, Bool>();
+
+	public function classNamed(c:TClass, subclasses:Bool):Void
+		if (namedClasses.get(c) != true) namedClasses.set(c, subclasses);
+
+	// Whether c has its name written: every class's is if code asks a class it doesn't know its name.
+	function hasName(c:TClass):Bool {
+		if (names) return true;
+		if (namedClasses.exists(c)) return true;
+		var s = c.clSuper;
+		while (s != null) {
+			if (namedClasses.get(s.cls) == true) return true;
+			s = s.cls.clSuper;
+		}
+		return false;
+	}
 
 	var stdPaths:Array<String> = [];
 
@@ -1136,7 +1157,7 @@ abstract class Generator {
 	// `deferredStatics`. An `__init__` that cannot be a static block goes to `after`.
 	function classMembers(item:Item, c:TClass, after:Array<St>, deferredStatics:Array<St>):Array<Member> {
 		var head:Array<Member> = [];
-		if (names && !c.clKind.match(KAbstractImpl(_))) head.push(MField(KComputed(rt("name")), ex(EStr(item.path)), true, null));
+		if (hasName(c) && !c.clKind.match(KAbstractImpl(_))) head.push(MField(KComputed(rt("name")), ex(EStr(item.path)), true, null));
 		if (runtimeInterfaces && c.clImplements.length > 0)
 			// a getter, since an interface in an import cycle may not be defined yet
 			head.push(MMethod(KComputed(rt("interfaces")), {params: [], rest: false, arrow: false, body: [st(SReturn(ex(EArray([for (i in c.clImplements) type(TClassDecl(i.cls), c.clPos)]))))]}, true, MkGet));
