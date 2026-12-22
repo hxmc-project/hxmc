@@ -135,6 +135,40 @@ class Printer {
 		return p;
 	}
 
+	// The shortest text JavaScript reads as the same number as `s` (`60.0` as `60`, `0.5` as `.5`, `0.00001` as `1e-5`, a
+	// folded `0.333333333333333315` as `.3333333333333333`): the fewest significant digits that read back exactly, so the
+	// value is the same to the last bit. Anything but a plain decimal number (hex, ...) as it is.
+	static function shortNumber(s:String):String {
+		var negative = s.startsWith("-"), body = negative ? s.substr(1) : s;
+		if (body == "" || !~/^[0-9]*\.?[0-9]*([eE][+-]?[0-9]+)?$/.match(body)) return s;
+		var f = core.ds.OcamlFloat.ofString(body);
+		if (!Math.isFinite(f)) return s;
+		for (digits in 1...18) {
+			var g = core.ds.OcamlPrintf.formatG(digits, f);
+			if (core.ds.OcamlFloat.ofString(g) != f) continue;
+			// (%g's `0.5`, `1.50`, `1e+21`, `1e-05` as JavaScript can write them)
+			var at = g.indexOf("e"), mantissa = at < 0 ? g : g.substr(0, at), exponent = at < 0 ? "" : g.substr(at + 1);
+			if (mantissa.indexOf(".") >= 0) {
+				while (mantissa.endsWith("0")) mantissa = mantissa.substr(0, mantissa.length - 1);
+				if (mantissa.endsWith(".")) mantissa = mantissa.substr(0, mantissa.length - 1);
+			}
+			var short = mantissa;
+			if (exponent != "") {
+				// (and the same digits written out, `6e+01` as `60`, where that's shorter)
+				var e = Std.parseInt(exponent.startsWith("+") ? exponent.substr(1) : exponent), point = mantissa.indexOf(".");
+				var digits = mantissa.replace(".", ""), at = (point < 0 ? mantissa.length : point) + e;
+				var plain = at >= digits.length ? digits + "".lpad("0", at - digits.length) : at <= 0 ? "0." + "".lpad("0", -at) + digits
+					: digits.substr(0, at) + "." + digits.substr(at);
+				short = mantissa + "e" + e;
+				if (plain.startsWith("0.")) plain = plain.substr(1);
+				if (plain.length <= short.length) short = plain;
+			}
+			if (short.startsWith("0.")) short = short.substr(1);
+			return (negative ? "-" : "") + (short.length < body.length ? short : body);
+		}
+		return s;
+	}
+
 	inline function sp(s:String):String return tight ? s.trim() : s;
 
 	inline function nl():String return tight ? "" : "\n";
@@ -403,14 +437,20 @@ class Printer {
 			case MField(k, v, true, _):
 				var t = target(k);
 				var value = v == null ? ex(EUndefined) : v;
-				// A static field is defined, not assigned: assigning would run an inherited static setter, or fail on a function's
-				// own `name` or `length`. Only a named static of a subclass, or one named like those, needs that spelled out.
-				var name = switch k {
-					case KName(n) | KString(n): n;
-					case KField(n, ns): fname(n, ns);
-					case _: null;
+				// A static field is defined, not assigned, where assigning could go wrong: it would run a static setter a super class
+				// has of that name, or fail on a super class's read-only one, or on the function's own `name` or `length`. So only a
+				// static a super class has too (see ClassDecl's inheritedStatics), or one named like those, needs that spelled out.
+				var name = null, haxeName = null;
+				switch k {
+					case KName(n) | KString(n):
+						name = haxeName = n;
+					case KField(n, ns):
+						name = fname(n, ns);
+						haxeName = n;
+					case _:
 				}
-				var set = if (name != null && (c.superClass != null || ["name", "length", "caller", "arguments"].contains(name)))
+				var inherited = c.inheritedStatics != null && haxeName != null && c.inheritedStatics.contains(haxeName);
+				var set = if (name != null && (inherited || ["name", "length", "caller", "arguments"].contains(name)))
 					ex(ERaw([
 						RText("Object.defineProperty("), RValue(ex(EId(c.name))), RText(", "), RValue(ex(EStr(name))), RText(", { value: "), RValue(value),
 						RText(", writable: true, enumerable: true, configurable: true })")
@@ -591,7 +631,9 @@ class Printer {
 			case EUndefined: "undefined";
 			case EBool(b): tight ? (b ? "!0" : "!1") : b ? "true" : "false";
 			// (below ES2021 without separators: `1_000` is `1000`)
-			case ENum(s): es < 2021 ? s.replace("_", "") : s;
+			case ENum(s):
+				var t = es < 2021 ? s.replace("_", "") : s;
+				tight ? shortNumber(t) : t;
 			case EStr(s): quote(s);
 			case EArray(items):
 				var parts = [for (i in items) expr(i, ASSIGN)];

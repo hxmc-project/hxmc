@@ -172,9 +172,15 @@ class JsGenCheck {
 					check('$name: ${v.tag} main.d.ts checks', t.code == 0, t.out);
 				}
 				// (what the case says its output has, or lacks: `// output has: <text>`, `// output lacks: <text>`, in the plain bundled
-				// output's main.js; `// modules output has: <text>` in the modules entry, main.js)
-				if (v.tag == "bundled" || v.tag == "modules") {
-					var re = v.tag == "bundled" ? ~/^\/\/ output (has|lacks): (.*)$/gm : ~/^\/\/ modules output (has|lacks): (.*)$/gm;
+				// output's main.js; `// modules output has: <text>` in the modules entry, main.js; `// es6 output has: <text>` in the
+				// bundled output with -D js-es=6; `// min output has: <text>` in the minified one)
+				if (v.tag == "bundled" || v.tag == "modules" || v.tag == "bundled-es6" || v.tag == "bundled-min") {
+					var re = switch v.tag {
+						case "bundled": ~/^\/\/ output (has|lacks): (.*)$/gm;
+						case "modules": ~/^\/\/ modules output (has|lacks): (.*)$/gm;
+						case "bundled-min": ~/^\/\/ min output (has|lacks): (.*)$/gm;
+						case _: ~/^\/\/ es6 output (has|lacks): (.*)$/gm;
+					}
 					var pos = 0, code = File.getContent(dir + "/main.js");
 					while (re.matchSub(src, pos)) {
 						var has = re.matched(1) == "has";

@@ -238,6 +238,8 @@ enum VarKind {
 	@:optional public var superArgs:Null<Array<T>>;
 	@:optional public var isAbstract:Null<Bool>;
 	@:optional public var interfaces:Null<Array<T>>;
+	// the class's statics a super class has too, by their Haxe names: defined, not assigned (see Printer's lowered())
+	@:optional public var inheritedStatics:Null<Array<String>>;
 }
 
 enum Member {

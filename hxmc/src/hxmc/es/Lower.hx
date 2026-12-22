@@ -26,6 +26,9 @@ interface Resolve {
 	function feature(f:String):Bool;
 	// records a static field the code uses, so reflection data (Rtti) can be kept
 	function refer(path:String):Void;
+	// Type.getClassName asks this class its name (and, with `subclasses`, any class extending it): only those need it written
+	// (Generator's hasName())
+	function classNamed(c:TClass, subclasses:Bool):Void;
 	// std externs are not declared in _externs.d.ts
 	function stdExtern(c:TClass):Bool;
 	function split(e:TExpr):Null<Splits.SplitPoint>;
@@ -835,11 +838,7 @@ class Lower {
 				r.rt(name);
 			case TField(_, FStatic(c, f)):
 				r.refer(Genjs.dotPath(c.clPath) + "." + f.cfName);
-				var o = r.type(TClassDecl(c), p);
-				// a renamed std extern like `@:native("Error") V8Error` has members TypeScript's type lacks
-				if (ts && r.stdExtern(c) && renamed(c)) o = any(o);
-				var n = staticName(c, f);
-				stored(f, ts && !hasClassFieldFlag(f, CfPublic) && !visible(c, f, null) && !o.def.match(EAs(_)) ? ex(EFriend(o, n), p) : field(o, n, NStatic(c), p));
+				staticField(c, f, p);
 			case TField(_, FEnum(en, ef)) if (ts && gadtCtor(en, ef) && !follow(ef.efType).match(TFun(_))):
 				any(enumValue(en, ef, e.etype, p));
 			case TField(_, FEnum(en, ef)):
@@ -892,6 +891,11 @@ class Lower {
 				}
 				mkx(EArray([for (x in el) t == null ? expr(x) : as(expr(x), x.etype, t)]));
 			// a std extern returning an array of Any or Dynamic may be `unknown[]` in TypeScript's lib (`Object.values`)
+			// a class's name asked of a class known here: only it (and what extends it) has its name written, not every class
+			case TCall({eexpr: TField(_, FStatic(c = {clPath: {pack: ["js"], name: "Boot"}}, f = {cfName: "__className"}))}, [arg]) if (askedClass(arg) != null):
+				var asked = askedClass(arg);
+				r.classNamed(asked.c, asked.subclasses);
+				mkx(ECall(staticField(c, f, e.epos), [expr(arg)]));
 			case TCall(callee = {eexpr: TField(_, FStatic(c, _))}, args) if (ts && r.stdExtern(c) && mentionsAny(e.etype)): any(call(e, callee, args));
 			case TCall(callee, args): call(e, callee, args);
 			case TNew({clPath: {pack: [], name: "Array"}}, _, args) if (args.length == 0): mkx(EArray([]));
@@ -992,6 +996,30 @@ class Lower {
 				}];
 				ex(EFn({params: ps, rest: false, arrow: true, body: [st(SReturn(ex(ENew(c, [for (v in ps) ex(EId(v))]), p)))], optFrom: ts ? firstOptional(s) : null}), p);
 			case _: c;
+		}
+	}
+
+	// A static field of c as code reads it.
+	function staticField(c:TClass, f:TClassField, p:Pos):Ex {
+		var o = r.type(TClassDecl(c), p);
+		// a renamed std extern like `@:native("Error") V8Error` has members TypeScript's type lacks
+		if (ts && r.stdExtern(c) && renamed(c)) o = any(o);
+		var n = staticName(c, f);
+		return stored(f, ts && !hasClassFieldFlag(f, CfPublic) && !visible(c, f, null) && !o.def.match(EAs(_)) ? ex(EFriend(o, n), p) : field(o, n, NStatic(c), p));
+	}
+
+	// The class whose name js.Boot.__className is asked, where it's known: a class named outright, or the class of a value
+	// whose type is a class (Type.getClass(this)), which may be any class extending it. Null: any class.
+	static function askedClass(e:TExpr):Null<{c:TClass, subclasses:Bool}> {
+		return switch e.eexpr {
+			case TParenthesis(x) | TMeta(_, x) | TCast(x, null): askedClass(x);
+			case TTypeExpr(TClassDecl(c)) if (!hasClassFlag(c, CInterface)): {c: c, subclasses: false};
+			case TCall({eexpr: TField(_, FStatic({clPath: {pack: ["js"], name: "Boot"}}, {cfName: "getClass"}))}, [o]):
+				switch follow(o.etype) {
+					case TInst(c, _) if (!hasClassFlag(c, CInterface) && !hasClassFlag(c, CExtern) && c.clKind.match(KNormal)): {c: c, subclasses: true};
+					case _: null;
+				}
+			case _: null;
 		}
 	}
 
