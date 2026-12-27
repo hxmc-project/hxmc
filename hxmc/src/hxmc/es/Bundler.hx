@@ -217,7 +217,8 @@ class Bundler extends Generator {
 		fieldsFinished = true;
 		var o = bundled.fieldNames;
 		fieldsDebug = o.debug;
-		fieldNames.finish();
+		// a class found by name may be read by reflection
+		fieldNames.finish(refs.exists("Type.resolveClass") || feature("Type.resolveClass"));
 		if (o.report != null) Sys.println(fieldNames.report(o.report.names));
 	}
 

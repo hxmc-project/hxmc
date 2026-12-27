@@ -125,6 +125,7 @@ abstract class Generator {
 			case Modules(Esm): new ModuleWriter(com, options);
 		}
 		c.enums = enums;
+		c.runtimeClasses = runtime;
 		c.runtimeClass = runtime.length > 0 ? runtime[0] : null;
 		c.runtime = new Runtime(c.runtimeClass);
 		for (r in runtime.slice(1)) c.runtime.add(r);
@@ -750,7 +751,7 @@ abstract class Generator {
 	function lowerAll() {
 		propsOn = options.properties != null;
 		switch options.layout {
-			case Bundled(b) if (fieldNames == null && b.fieldNames != null): fieldNames = new FieldNames(com, runtimeSource(), b.fieldNames.debug);
+			case Bundled(b) if (fieldNames == null && b.fieldNames != null): fieldNames = new FieldNames(com, runtimeClasses, b.fieldNames.debug);
 			case _:
 		}
 		var units:Array<Lowering> = [];
@@ -901,6 +902,7 @@ abstract class Generator {
 	// Runtime field values are lowered like statics and printed like the output (minified with it), once each. Their
 	// lowerings are not replayed: what they name is in `$hx` or untyped.
 	var runtimeClass:Null<TClass> = null;
+	var runtimeClasses:Array<TClass> = [];
 	var runtime = new Runtime(null);
 	var enums = new EnumValues();
 	final runtimeCode = new Map<TClassField, String>();
@@ -910,7 +912,7 @@ abstract class Generator {
 		if (code != null) return code;
 		var l = new Lowering(this, 0, null).lower();
 		l.prepare(f.cfExpr);
-		// no field renaming: FieldNames keeps all names in the runtime's source
+		// no field renaming: FieldNames keeps the names the runtime's code reads and writes
 		var p = new Printer(tight);
 		p.ref = refEx;
 		p.es = options.es;
@@ -922,9 +924,6 @@ abstract class Generator {
 		runtimeCode.set(f, code);
 		return code;
 	}
-
-	function runtimeSource():String
-		return runtimeClass == null ? "" : sys.io.File.getContent(runtimeClass.clPos.pfile);
 
 	// an EnumValue class whose toString calls js.Boot.__string_rec, if the program has it; `boot` names js.Boot
 	function enumValueClass(boot:String):Null<String> {
