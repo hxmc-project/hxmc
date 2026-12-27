@@ -80,6 +80,10 @@ class CInterop {
 	// rt_blocking_enter/rt_blocking_leave)
 	public static var SIGS = new Map<String, CSig>();
 	public static var BLOCKING = new Map<String, Bool>();
+	// the externs declared @:hxmc.fast(gc): called in the running state, as
+	// fast ones, but GC points (callbacks that collect may run during them:
+	// FnLower.inRegion marks the thread, Threads.reentryMark)
+	public static var REENTRANT = new Map<String, Bool>();
 	// @:hxmc.lib: the library a symbol comes from (a DLL, a dylib, a
 	// WebAssembly import module)
 	public static var LIBS = new Map<String, String>();
@@ -111,6 +115,7 @@ class CInterop {
 	public static function reset() {
 		SIGS = new Map();
 		BLOCKING = new Map();
+		REENTRANT = new Map();
 		LIBS = new Map();
 		WEAK = new Map();
 		LOADS = new Map();
@@ -449,6 +454,26 @@ class CInterop {
 	static function meta(name:String, c:TClass, cf:TClassField):Bool
 		return Lower.hasMeta(name, cf.cfMeta) || Lower.hasMeta(name, c.clMeta);
 
+	// a method (Objective-C, COM) declared @:hxmc.fast(gc): an error, as only a
+	// C function's call marks the thread for its callbacks (MirBuild.cCall)
+	public static function methodFast(kind:String, cf:TClassField):Bool {
+		var m = core.Meta.getOpt(Custom(":hxmc.fast"), cf.cfMeta);
+		if (m != null && m.exprs.length > 0)
+			throw new LowerError('$kind ${cf.cfName}: @:hxmc.fast takes no argument on a method (@:hxmc.fast(gc) is for C functions)', posOf(cf.cfPos));
+		return m != null;
+	}
+
+	// @:hxmc.fast(gc), on the field or else its class: a fast call whose
+	// callee may call back into code that collects
+	public static function fastGc(c:TClass, cf:TClassField):Bool {
+		function of(ml:core.Ast.Metadata):Null<Bool> {
+			var m = core.Meta.getOpt(Custom(":hxmc.fast"), ml);
+			return m == null ? null : m.exprs.length == 1 && m.exprs[0].expr.match(EConst(Ident("gc")));
+		}
+		var f = of(cf.cfMeta);
+		return f != null ? f : of(c.clMeta) == true;
+	}
+
 	// @:hxmc.blocking: its calls run in a safe region that the call site
 	// enters and leaves (FnLower.cCall), on the field, or on its class for
 	// the fields not @:hxmc.fast
@@ -489,8 +514,13 @@ class CInterop {
 		// declaration of the same function, read or poll, may coexist)
 		var blocking = blockingCall(c, cf);
 		var fast = !blocking && meta(":hxmc.fast", c, cf);
+		// (@:hxmc.fast(gc): in the running state, but a collection may run
+		// during it, in a callback)
+		var reentrant = fast && fastGc(c, cf);
+		if (reentrant) fast = false;
 		// a fast call may take and return GC references (nothing moves during
-		// it: the runtime's own C functions); a call in a safe region may not
+		// it: the runtime's own C functions); a call in a safe region, or one
+		// that may collect, may not
 		function gc(ct:CTy):CTy
 			return ct == CNone && fast ? CPtr : ct;
 		var p = plan(c, cf, s, shown, where);
@@ -543,7 +573,12 @@ class CInterop {
 			SIGS.set(sym, sig);
 			if (va != null) FnLower.C_VARIADIC.set(sym, va);
 		}
-		if (blocking) {
+		if (reentrant) {
+			if (BLOCKING.exists(sym) || FnLower.C_EXTERNS.exists(sym)) throw new LowerError('C function $shown is declared both @:hxmc.fast(gc) and not', where);
+			REENTRANT.set(sym, true);
+		} else if (REENTRANT.exists(sym)) {
+			throw new LowerError('C function $shown is declared both @:hxmc.fast(gc) and not', where);
+		} else if (blocking) {
 			if (BLOCKING.exists(sym)) throw new LowerError('C function $shown is declared both @:hxmc.blocking and without it nor @:hxmc.fast: declare its calls the same way', where);
 			FnLower.C_EXTERNS.set(sym, true);
 		} else if (fast) {

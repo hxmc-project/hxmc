@@ -1,7 +1,8 @@
 // A callback that may collect, called from a @:hxmc.fast C call, ends the
 // program with a message (Threads.callbackBegin): the fast call's caller
 // keeps references across it that a collection would not update. An
-// @:hxmc.unsafe callback (it never collects) may be called so.
+// @:hxmc.unsafe callback (it never collects) may be called so, and any
+// callback from a @:hxmc.fast(gc) call (FastGcCallbacks).
 import hxmc.unsafe.*;
 
 @:hxmc.c @:hxmc.fast extern class C {

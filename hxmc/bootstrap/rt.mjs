@@ -12,7 +12,7 @@
 //                                                    failed, after retries)
 //   node hxmc/bootstrap/rt.mjs pack <dir> <out dir>  the assets of <dir>, gzipped
 // <dir>/HASH records what <dir> holds. HXMC_RT_REPO names the repository
-// (default benmerckx/hxmc), HXMC_RT_URL the server (default
+// (default hxmc-project/hxmc), HXMC_RT_URL the server (default
 // https://github.com: <url>/<repo>/releases/download/rt-<hash>/<asset>).
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -120,7 +120,7 @@ async function fetchAll(dir) {
 		console.log(`rt: ${dir} holds rt-${h}`);
 		return 0;
 	}
-	const repo = process.env.HXMC_RT_REPO || 'benmerckx/hxmc';
+	const repo = process.env.HXMC_RT_REPO || 'hxmc-project/hxmc';
 	const server = (process.env.HXMC_RT_URL || 'https://github.com').replace(/\/+$/, '');
 	const base = `${server}/${repo}/releases/download/rt-${h}/`;
 	const got = [];

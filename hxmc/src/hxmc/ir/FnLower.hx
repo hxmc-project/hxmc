@@ -1931,6 +1931,15 @@ class FnLower {
 					out.push(SIf(ENot(EInstOf(ci, ELocal(lo))), vector(SSet(r, ECallHost("hx_cast", vector(ELocal(lo), EType(TRClass(ci))), TRef(RAny)))), vector()));
 					return coerce(ELocal(r), TRef(RAny), tyOf(e));
 				}
+				var b = basicOf(mt);
+				if (b != null) {
+					// of a basic type: hx_is inline (MirBuild.isBasic), hx_cast when it fails
+					var lo = asLocal(x, TRef(RAny));
+					var r = newLocal("cast", TRef(RAny));
+					out.push(SSet(r, ELocal(lo)));
+					out.push(SIf(ENot(ECallHost("hx_is", vector(ELocal(lo), EType(b)), TBool)), vector(SSet(r, ECallHost("hx_cast", vector(ELocal(lo), EType(b)), TRef(RAny)))), vector()));
+					return coerce(ELocal(r), TRef(RAny), tyOf(e));
+				}
 				var c = temp(TRef(RAny), ECallHost("hx_cast", vector(x, EType(typeRef(mt))), TRef(RAny)));
 				coerce(c, TRef(RAny), tyOf(e));
 			case TTypeExpr(mt):
@@ -3436,6 +3445,18 @@ class FnLower {
 				out.push(SSet(r, ENull(TRef(RAny))));
 				out.push(SIf(EInstOf(ci, x), vector(SSet(r, x)), vector()));
 				coerce(ELocal(r), TRef(RAny), tyOf(e));
+			case "Std_isOfType" if (cargs.length == 2 && basicType(cargs[1]) != null && !Ir.isWord(tyOf(cargs[0]))):
+				// Std.isOfType(v, T) of a basic type (basicRange): hx_is, which
+				// MirBuild expands inline, not Std_isOfType's call
+				var x = coerce(value(cargs[0]), tyOf(cargs[0]), TRef(RAny));
+				coerce(ECallHost("hx_is", vector(x, EType(basicType(cargs[1]))), TBool), TBool, tyOf(e));
+			case "Std_downcast" if (cargs.length == 2 && basicType(cargs[1]) != null):
+				var t = basicType(cargs[1]);
+				var x = ELocal(asLocal(coerce(value(cargs[0]), tyOf(cargs[0]), TRef(RAny)), TRef(RAny)));
+				var r = newLocal("down", TRef(RAny));
+				out.push(SSet(r, ENull(TRef(RAny))));
+				out.push(SIf(ECallHost("hx_is", vector(x, EType(t)), TBool), vector(SSet(r, x)), vector()));
+				coerce(ELocal(r), TRef(RAny), tyOf(e));
 			case "Std_isOfType" if (cargs.length == 2 && typeObjectKind(cargs[1]) >= 0):
 				// Std.isOfType(v, Class), (v, Enum): whether v is a type object of a
 				// class or of an enum (hx_is_typeobj; hx_is knows no such type)
@@ -3532,6 +3553,38 @@ class FnLower {
 		if (!Lower.classSpans) return null;
 		return switch mt {
 			case TClassDecl(c) if (!c.hasClassFlag(CExtern) && !c.hasClassFlag(CInterface) && !c.clKind.match(KTypeParameter(_)) && !ObjC.isMode(c)): classOrBox(c);
+			case _: null;
+		}
+	}
+
+	// the basic type the type expression x names (basicRange), or null
+	function basicType(x:TExpr):Null<TypeRef> {
+		return switch strip(x).eexpr {
+			case TTypeExpr(mt): basicOf(mt);
+			case _: null;
+		}
+	}
+
+	function basicOf(mt:ModuleType):Null<TypeRef> {
+		var t = switch mt {
+			case TClassDecl(c) if (c.hasClassFlag(CExtern) && !ObjC.isMode(c)): TRBuiltin(Lower.nativeName(c));
+			case TAbstractDecl(a): TRBuiltin(Lower.ident(a.aPath.pack, a.aPath.name));
+			case _: null;
+		}
+		return t != null && basicRange(t) != null ? t : null;
+	}
+
+	// the type indices hx_is (Dyn.isOf) accepts for a basic type, first and
+	// last (MirBuild.isBasic tests them inline; an Int's test also takes a
+	// whole Float's box, by the runtime); null for another type
+	public static function basicRange(t:TypeRef):Null<Array<Int>> {
+		return switch t {
+			case TRBuiltin("Int"): [hxmc.Abi.T_BOXINT, hxmc.Abi.T_BOXINT];
+			case TRBuiltin("Float"): [hxmc.Abi.T_BOXINT, hxmc.Abi.T_BOXFLOAT];
+			case TRBuiltin("Bool"): [hxmc.Abi.T_BOXBOOL, hxmc.Abi.T_BOXBOOL];
+			case TRBuiltin("Array"): [hxmc.Abi.T_ARRAY, hxmc.Abi.T_ARRAY];
+			case TRBuiltin("Date"): [hxmc.Abi.T_DATE, hxmc.Abi.T_DATE];
+			case TRBuiltin("String"): [hxmc.Abi.T_STRING, hxmc.Abi.T_STRING1];
 			case _: null;
 		}
 	}
@@ -4202,12 +4255,16 @@ class FnLower {
 		// rule), autoreleased at once, so it is borrowed as every result is
 		if (Lower.hasMeta(":hxmc.retained", cf.cfMeta)) {
 			if (t != TId) cfail('C function ${cf.cfName} is @:hxmc.retained but returns no object', e);
-			var r = CInterop.blockingCall(c, cf) && !fi.declBlocking && Lower.targetOs != 3 ? inRegion(xs, ats, xs -> ECallHost(sym, xs, t), t, t) : ECallHost(sym, xs, t);
+			var r = CInterop.blockingCall(c, cf) && !fi.declBlocking && Lower.targetOs != 3 ? inRegion(xs, ats, xs -> ECallHost(sym, xs, t), t, t)
+				: CInterop.REENTRANT.exists(sym) ? inRegion(xs, ats, xs -> ECallHost(sym, xs, t), t, t, true) : ECallHost(sym, xs, t);
 			return coerce(objcAutorelease(r), TId, tyOf(e));
 		}
 		// @:hxmc.blocking: the call in a safe region entered here
 		if (CInterop.blockingCall(c, cf) && !fi.declBlocking && Lower.targetOs != 3)
 			return inRegion(xs, ats, xs -> ECallHost(sym, xs, t), t, tyOf(e));
+		// @:hxmc.fast(gc): the thread marked around the call
+		if (CInterop.REENTRANT.exists(sym))
+			return inRegion(xs, ats, xs -> ECallHost(sym, xs, t), t, tyOf(e), true);
 		if (t.match(TStruct(_))) {
 			// (the result's slot in this frame, MirBuild.cStructRet)
 			var lo = newLocal("cr", t);
@@ -4226,7 +4283,8 @@ class FnLower {
 	// kernel's (spanCall), and a Bytes is lent only to a call that enters no
 	// safe region.
 	function typedCall(sym:String, c:TClass, cf:TClassField, s:core.TType.TSignature, p:CInterop.CPlan, cargs:Vector<TExpr>, e:TExpr):Ex {
-		var enters = CInterop.BLOCKING.exists(sym) || CInterop.blockingCall(c, cf) && !fi.declBlocking;
+		// (a call that may collect: no Bytes lent, @:hxmc.fast(gc)'s as a safe region's)
+		var enters = CInterop.BLOCKING.exists(sym) || CInterop.REENTRANT.exists(sym) || CInterop.blockingCall(c, cf) && !fi.declBlocking;
 		var a = typedArgs("C function", cf, s, p, cargs, e, enters);
 		var cx = a.cx, cts = a.cts, words = a.words;
 		// (as wide as the declarations agree on, CInterop.sameSig: an earlier
@@ -4252,6 +4310,8 @@ class FnLower {
 		var r:Ex;
 		if (CInterop.blockingCall(c, cf) && !fi.declBlocking && Lower.targetOs != 3)
 			r = inRegion(call, Vector.fromArrayCopy(cts), xs -> ECallHost(sym, xs, t), t, t);
+		else if (CInterop.REENTRANT.exists(sym))
+			r = inRegion(call, Vector.fromArrayCopy(cts), xs -> ECallHost(sym, xs, t), t, t, true);
 		else if (t == TVoid) {
 			out.push(SExpr(ECallHost(sym, call, t)));
 			r = EInt(0);
@@ -4655,7 +4715,7 @@ class FnLower {
 					case _: null;
 				}
 		];
-		var key = Com.declare(l, sig.args, sig.ret, Lower.hasMeta(":hxmc.fast", cf.cfMeta));
+		var key = Com.declare(l, sig.args, sig.ret, CInterop.methodFast("COM method", cf));
 		// (a direct BOOL: any int but zero is true)
 		var bool = retT == TBool;
 		var ct:Ty = mode == Com.DIRECT ? (sig.sretFirst ? TI64 : sig.ret == CVoid ? TVoid : bool ? TI32 : retT) : TI32;
@@ -5981,17 +6041,30 @@ class FnLower {
 	// its result kept in a local, and rt_blocking_restore with what enter
 	// returned (inside another region it stays: regions nest). No safe
 	// region on WebAssembly, which has one thread (the callers' test).
-	function inRegion(xs:Vector<Ex>, ats:Vector<Ty>, call:Vector<Ex>->Ex, t:Ty, to:Ty):Ex {
+	// reentrant: a @:hxmc.fast(gc) call (CInterop.REENTRANT) instead, in the
+	// running state, the thread marked around it for the callbacks that
+	// collect during it (Threads.reentryMark, called directly so that they
+	// are inlined: the mark found put back after, so such calls nest); no
+	// mark on WebAssembly, where a callback has no wrapper. The call is a GC
+	// point (GcPoints): the references live across it are in their slots.
+	function inRegion(xs:Vector<Ex>, ats:Vector<Ty>, call:Vector<Ex>->Ex, t:Ty, to:Ty, reentrant = false):Ex {
 		xs = Vector.fromArrayCopy([
 			for (i in 0...xs.length)
 				isConst(xs[i]) || xs[i].match(ELocal(_)) || ats[i].match(TStruct(_)) ? xs[i] : ELocal(asLocal(xs[i], ats[i]))
 		]);
-		var region = newLocal("region", TI32);
-		out.push(SSet(region, ECallHost("rt_blocking_enter", vector(), TI32)));
+		var mark = reentrant && Lower.targetOs != 3 ? l.hostImpl("rt_reentry_mark") : null;
+		var setMark = mark != null ? l.hostImpl("rt_reentry_set") : null;
+		var region = reentrant && setMark == null ? null : newLocal(reentrant ? "mark" : "region", TI32);
+		if (!reentrant) out.push(SSet(region, ECallHost("rt_blocking_enter", vector(), TI32)));
+		else if (region != null) {
+			out.push(SSet(region, ECall(mark, vector())));
+			out.push(SExpr(ECall(setMark, vector(EInt(1)))));
+		}
 		var lo = t == TVoid ? null : newLocal("cr", t);
 		out.push(lo == null ? SExpr(call(xs)) : SSet(lo, call(xs)));
 		if (lo != null && t.match(TStruct(_))) freshSlots.set(lo, true);
-		out.push(SExpr(ECallHost("rt_blocking_restore", vector(ELocal(region)), TVoid)));
+		if (!reentrant) out.push(SExpr(ECallHost("rt_blocking_restore", vector(ELocal(region)), TVoid)));
+		else if (region != null) out.push(SExpr(ECall(setMark, vector(ELocal(region)))));
 		return lo == null ? EInt(0) : coerce(ELocal(lo), t, to);
 	}
 

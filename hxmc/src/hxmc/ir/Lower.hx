@@ -236,6 +236,11 @@ class Lower {
 	// (Main.generate, from the typed types: a constant of every body, so that
 	// the runtime's code for compressed references folds away without one; the object cache sees it in their IR, Fingerprint)
 	public static var compactTypes = 0;
+	// -D hxmc.gc=low-latency, natively (Main.generate): the old space is marked
+	// incrementally (hxmc.rt.Gc, docs/plans/low-latency-gc.md), so every store
+	// of a reference into an object that may be old shades the value it
+	// overwrites while marking is on (MemLower.markBarrier)
+	public static var gcLow = false;
 	public static var targetArm = -1;
 	public static var targetCode = -1;
 	public static var targetPlatform = -1; // (Mem.platform: Abi.platformCode)
@@ -337,6 +342,12 @@ class Lower {
 	// keeps one branch (its symbols stay out of the other targets' links).
 	// An expression nothing changes in is kept; statement lists are copied
 	// while binding the body's calls and folding target constants.
+	static function basicTest(t:Ex):Bool
+		return switch t {
+			case EType(r): FnLower.basicRange(r) != null;
+			case _: false;
+		}
+
 	function bindHosts(fi:FuncInfo) {
 		function fold(e:Ex):Ex {
 			return switch e {
@@ -453,6 +464,11 @@ class Lower {
 			case ECallAnon(n, s, o, args):
 				var x = ex(o), xs = exs(args);
 				x == o && xs == args ? e : ECallAnon(n, s, x, xs);
+			case ECallHost("hx_is", args, ret) if (args.length == 2 && basicTest(args[1])):
+				// (a basic type's test stays the runtime's name: MirBuild.isBasic
+				// expands it inline, without a call)
+				var xs = exs(args);
+				xs == args ? e : ECallHost("hx_is", xs, ret);
 			case ECallHost(n, args, ret):
 				var xs = exs(args);
 				// (the safe region's markers stay calls by symbol: Facts tells
@@ -1747,17 +1763,30 @@ class Lower {
 		w.ret = fi.ret;
 		var call = ECall(fi, w.args.mapToVector(a -> (ELocal(a) : Ex)));
 		// (the caller's state: a safe region left and entered again, a fast
-		// caller's RUNNING kept: rt_callback_begin)
+		// caller's RUNNING kept: rt_callback_begin. In a @:hxmc.fast(gc) call
+		// the runtime's Haxe functions of its fast path, called directly so
+		// that they are inlined, keep it: the markers by symbol only on the
+		// slow path, Threads.reentryMark)
 		var prev = new Local(w.args.length + 1, "prev", TI32);
 		w.locals.push(prev);
 		var begin = SSet(prev, ECallHost("rt_callback_begin", vector(), TI32));
 		var end = SExpr(ECallHost("rt_callback_end", vector(ELocal(prev)), TVoid));
+		var mark = hostImpl("rt_reentry_mark"), setMark = hostImpl("rt_reentry_set");
+		var first = [];
+		if (mark != null && setMark != null) {
+			// (the thread's mark: 1 in a @:hxmc.fast(gc) call)
+			var marked = new Local(w.args.length + 2, "marked", TI32);
+			w.locals.push(marked);
+			first.push(SSet(marked, ECall(mark, vector())));
+			begin = SIf(EBin(Eq, ELocal(marked), EInt(0)), vector(begin), vector(SExpr(ECall(setMark, vector(EInt(0))))));
+			end = SIf(EBin(Eq, ELocal(marked), EInt(0)), vector(end), vector(SExpr(ECall(setMark, vector(EInt(1))))));
+		}
 		if (fi.ret == TVoid)
-			w.body = vector(begin, SExpr(call), end, SReturn(null));
+			w.body = Vector.fromArrayCopy(first.concat([begin, SExpr(call), end, SReturn(null)]));
 		else {
 			var r = new Local(w.args.length, "r", fi.ret);
 			w.locals.push(r);
-			w.body = vector(begin, SSet(r, call), end, SReturn(ELocal(r)));
+			w.body = Vector.fromArrayCopy(first.concat([begin, SSet(r, call), end, SReturn(ELocal(r))]));
 		}
 		prog.funcs.push(w);
 	}

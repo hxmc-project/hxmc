@@ -242,9 +242,9 @@ class LinkCore {
 					buf.set32(r.offset, secRel(r.sym) + A);
 				case RA64GotPage21 | RA64GotLo12:
 					A64Reloc.apply(buf, r.offset, r.kind, gotAddr(r.sym), P, r.sym.name);
-				case RA64TlsLeHi12 | RA64TlsLeLo12Nc:
+				case RA64TlsLeHi12 | RA64TlsLeLo12Nc | RA64TlsLeU12L:
 					A64Reloc.apply(buf, r.offset, r.kind, tpoff(symAddr(r.sym)) + A, P, r.sym.name);
-				case RA64SecRelHi12 | RA64SecRelLo12A | RA64SecRelLo12L:
+				case RA64SecRelHi12 | RA64SecRelLo12A | RA64SecRelLo12L | RA64SecRelU12L:
 					A64Reloc.apply(buf, r.offset, r.kind, secRel(r.sym) + A, P, r.sym.name);
 				case _:
 					if (!A64Reloc.apply(buf, r.offset, r.kind, symAddr(r.sym) + A, P, r.sym.name))

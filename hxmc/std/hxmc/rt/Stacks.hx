@@ -39,6 +39,8 @@ class Stacks {
 	public static inline var STACKS = 2;
 	// functions compiled by LLVM on windows-x86_64 (StackTable.WIN64_LLVM: callerOf)
 	public static inline var WIN64_LLVM = 8;
+	// six bits from this one on: outerOf's offset, in words (StackTable.HANDLER_PREV)
+	public static inline var HANDLER_PREV = 4;
 
 	@:hxmc.unsafe public static inline function flags():Int
 		return Mem.sym("hxmc_stack_flags").toI64().toInt();
@@ -470,7 +472,7 @@ class Stacks {
 			thrownTop = handler.isNull() ? Ptr.nil() : walkEnd;
 			thrownTopKind = walkEndKind;
 			thrownTopFrames = walkEndFrames;
-			thrownHandler = handler;
+			thrownOuter = outerOf(handler);
 			recorded = true;
 			return;
 		}
@@ -495,7 +497,7 @@ class Stacks {
 			thrownTopKind = walkEndKind;
 			thrownTopFrames = walkEndFrames;
 		} else return;
-		thrownHandler = handler;
+		thrownOuter = outerOf(handler);
 		recorded = true;
 	}
 
@@ -503,16 +505,21 @@ class Stacks {
 	// throw recordThrow leaves out does not record)
 	@:hxmc.threadLocal public static var recorded:Bool;
 
-	// the try that caught the last recorded throw (its jump buffer)
-	@:hxmc.threadLocal static var thrownHandler:Ptr;
+	// the try around the one that caught the last recorded throw (its jump
+	// buffer; null: none), where that catch's own throws go
+	@:hxmc.threadLocal static var thrownOuter:Ptr;
+
+	// the handler of the try around handler's (Abi.handlerPrev)
+	@:hxmc.unsafe static inline function outerOf(handler:Ptr):Ptr
+		return handler.isNull() ? Ptr.nil() : Mem.getPtr(handler, ((flags() >> HANDLER_PREV) & 63) * 8);
 
 	// whether a throw to handler comes from the catch of the last recorded
-	// throw: that try left (handler above its own: not the same try entered
-	// again, nor one below), the function that caught it still running,
-	// below here (its record, where that stack stops, live)
+	// throw: that try left (handler the one around it: not a try entered
+	// since, of this call or of another whose frame is in the same place),
+	// the function that caught it still running, below here (its record,
+	// where that stack stops, live)
 	@:hxmc.unsafe public static function caughtLive(handler:Ptr):Bool
-		return !thrown.isNull() && !thrownTop.isNull() && !thrownHandler.isNull()
-			&& (handler.isNull() || thrownHandler.ult(handler)) && reaches(thrownTop);
+		return !thrown.isNull() && !thrownTop.isNull() && handler == thrownOuter && reaches(thrownTop);
 
 	@:hxmc.unsafe static function reaches(top:Ptr):Bool {
 		var f = Mem.frame();

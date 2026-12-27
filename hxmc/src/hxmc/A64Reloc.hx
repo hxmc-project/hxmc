@@ -69,6 +69,14 @@ class A64Reloc {
 				imm12(buf, at, v & 0xfff);
 			case RA64SecRelLo12L:
 				imm12(buf, at, scaled(v, ldstScale(buf.get32(at)), name));
+			case RA64SecRelU12L | RA64TlsLeU12L:
+				var sc = ldstScale(buf.get32(at));
+				if (v < 0 || (v & ((1 << sc) - 1)) != 0 || (v >> sc) >= 4096)
+					throw "hxmc: link: thread-local offset out of range for " + name;
+				imm12(buf, at, v >> sc);
+			case RA64MovwG0:
+				if (v < 0 || v > 0xffff) throw "hxmc: link: 16-bit absolute symbol out of range for " + name;
+				buf.set32(at, (buf.get32(at) & ~(0xffff << 5)) | ((v & 0xffff) << 5));
 			case RA64MovwG0Nc:
 				buf.set32(at, (buf.get32(at) & ~(0xffff << 5)) | ((v & 0xffff) << 5));
 			case RA64MovwG1Nc:

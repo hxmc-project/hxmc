@@ -64,6 +64,13 @@ class Effects {
 	public static function host(n:String):Int {
 		if (hxmc.ir.FnLower.isPure(n)) return 0;
 		if (StringTools.startsWith(n, "hxmc_unsafe_Mem_get") || n == "hxmc_unsafe_Mem_cstr") return 0;
+		// (classed raw memory: fields, array elements, immutable memory; a
+		// field store at a literal offset, Facts.findEffects: its bucket; at
+		// any other offset any memory, as MirBuild classes it)
+		if (StringTools.startsWith(n, "hxmc_unsafe_Mem_field") || StringTools.startsWith(n, "hxmc_unsafe_Mem_elem")
+			|| StringTools.startsWith(n, "hxmc_unsafe_Mem_const"))
+			return 0;
+		if (StringTools.startsWith(n, "hxmc_unsafe_Mem_setElem")) return NARRAY_STORE;
 		if (StringTools.startsWith(n, "hxmc_unsafe_Mem_set")) return RAW_STORE;
 		if (StringTools.startsWith(n, "hxmc_narray_set_")) return NARRAY_STORE;
 		// (allocations: memory nothing reads before; a collection apart)

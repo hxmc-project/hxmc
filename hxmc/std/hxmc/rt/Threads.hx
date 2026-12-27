@@ -29,6 +29,9 @@ import hxmc.unsafe.*;
 class Threads {
 	static inline var RUNNING = 0;
 	static inline var SAFE = 1; // in a safe region, or stopped at a safepoint
+	// (rt_callback_begin's result for a callback of a @:hxmc.fast(gc) call:
+	// RUNNING kept, the call's mark taken back on return)
+	static inline var REENTERED = 2;
 	public static inline var CSTACK_BYTES:I64 = 64 << 20; // reserved, committed as touched
 	public static inline var SSTACK_BYTES:I64 = 64 << 20; // shadow stack (the main thread's is 1 GB, Gc)
 
@@ -308,21 +311,44 @@ class Threads {
 	// A callback's wrapper (Lower.callback: Haxe code called from C): the
 	// state it found, leaving the caller's safe region and waiting out a
 	// collection; rt_callback_end enters it again on return. A callback
-	// called by a fast C call finds the thread RUNNING: the end of the
-	// program, with a message. Its caller keeps references across the call
-	// where a collection does not update them (a fast call is no GC point),
-	// and the callback may collect (it allocates, or stops for another
-	// thread's collection); only a callback that never does (@:hxmc.unsafe:
-	// no wrapper) may be called so.
+	// called by a @:hxmc.fast(gc) call finds the thread RUNNING and marked
+	// (reentryMark; the wrapper's fast path does this itself): it runs as it is, the call a GC point of its
+	// caller, and the mark is taken off for the callback's own C calls and
+	// put back on return. A callback called by a fast C call finds the
+	// thread RUNNING unmarked: the end of the program, with a message. Its
+	// caller keeps references across the call where a collection does not
+	// update them (a fast call is no GC point), and the callback may collect
+	// (it allocates, or stops for another thread's collection); only a
+	// callback that never does (@:hxmc.unsafe: no wrapper) may be called so.
 	@:hxmc.export("rt_callback_begin") @:hxmc.unsafe static function callbackBegin():Int {
-		if (self.value.state != SAFE)
-			Gc.dieC(Mem.cstr("hxmc: a callback that may collect was called from a @:hxmc.fast call (a C function's or an Objective-C method's), whose caller's references a collection would not update: declare the call without @:hxmc.fast, or the callback @:hxmc.unsafe\n"));
+		var m = self;
+		if (m.value.state != SAFE) {
+			if (m.value.reentry == 0)
+				Gc.dieC(Mem.cstr("hxmc: a callback that may collect was called from a @:hxmc.fast call (a C function's or an Objective-C method's), whose caller's references a collection would not update: declare the call @:hxmc.fast(gc) or without @:hxmc.fast, or the callback @:hxmc.unsafe\n"));
+			m.value.reentry = 0;
+			return REENTERED;
+		}
 		blockingLeave();
 		return SAFE;
 	}
 
-	@:hxmc.export("rt_callback_end") @:hxmc.unsafe static function callbackEnd(prev:Int):Void
+	@:hxmc.export("rt_callback_end") @:hxmc.unsafe static function callbackEnd(prev:Int):Void {
 		if (prev == SAFE) blockingEnter();
+		else if (prev == REENTERED) self.value.reentry = 1;
+	}
+
+	// The thread's mark: 1 in a @:hxmc.fast(gc) call (FnLower.inRegion sets
+	// it, and puts back what it found after), and so RUNNING; taken off in
+	// its callbacks, whose wrapper (Lower.callback) finds it, takes it off for
+	// the callback's own C calls and puts it back on return; 0 elsewhere,
+	// where the wrapper calls rt_callback_begin and rt_callback_end. Haxe
+	// implementations of the runtime called directly, which the Mir inliner
+	// copies into their callers (each small enough: Inline's runtime limit).
+	@:hxmc.export("rt_reentry_mark") @:hxmc.unsafe static function reentryMark():Int
+		return self.value.reentry;
+
+	@:hxmc.export("rt_reentry_set") @:hxmc.unsafe static function reentrySet(v:Int):Void
+		self.value.reentry = v;
 
 	// Takes a mutex that a thread may hold while it leaves a safe region (and
 	// so waits for a collection): a thread blocked on it must be in a safe region.
@@ -669,6 +695,9 @@ class Threads {
 	// the value of the throw Stacks recorded last (a root: kept until the
 	// next record, so a throw of it again is known, Start.throwValue)
 	var thrown:Ptr;
+	// in a @:hxmc.fast(gc) call (FnLower.inRegion) and not in one of its
+	// callbacks since: a callback may collect (rt_callback_begin)
+	var reentry:Int;
 }
 
 @:hxmc.c @:hxmc.fast private extern class C {

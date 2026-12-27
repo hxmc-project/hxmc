@@ -64,10 +64,14 @@ class StackTable {
 	// live: an exception records its stack when made), 4 the program calls
 	// Java (DataGen.jniCells: hxmc.rt.Start keeps the main thread's own stack),
 	// 8 functions compiled by LLVM on windows-x86_64 (-D hxmc.llvm: their rbp
-	// is not their frame record, hxmc.rt.Stacks.callerOf)
+	// is not their frame record, hxmc.rt.Stacks.callerOf), and six bits from
+	// 16 on: where a try's handler keeps the one around it, in words
+	// (Abi.handlerPrev; hxmc.rt.Stacks.outerOf). All of it below the page
+	// size: a program loaded elsewhere adds that distance to the symbol
 	public static inline var FLAGS = "hxmc_stack_flags";
 	public static inline var JNI = 4;
 	public static inline var WIN64_LLVM = 8;
+	public static inline var HANDLER_PREV = 4; // (the shift)
 
 	public static function flags(p:hxmc.ir.Ir.Program):Int {
 		var r = 0;

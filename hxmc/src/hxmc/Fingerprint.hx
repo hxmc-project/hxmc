@@ -529,7 +529,7 @@ class Fingerprint {
 				// (a C function: how MirBuild.cCall converts and whether it blocks)
 				var cs = hxmc.ir.CInterop.SIGS.get(n);
 				if (cs == null) word(0) else {
-					word(hxmc.ir.CInterop.BLOCKING.exists(n) ? 2 : 1);
+					word(hxmc.ir.CInterop.BLOCKING.exists(n) ? 2 : hxmc.ir.CInterop.REENTRANT.exists(n) ? 3 : 1);
 					// (a variadic function's scalar variadic arguments: by the operands)
 					var na = hxmc.ir.CInterop.fixedArgs(n, cs);
 					word(na);
