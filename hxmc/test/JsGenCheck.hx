@@ -124,7 +124,11 @@ class JsGenCheck {
 				// (TypeScript: where the case says what TypeScript checks of it)
 				if (v.tag == "modules-ts" && src.indexOf("// ts: ") < 0) continue;
 				var dir = '$OUT/$name/${v.tag}';
-				var r = build(name, dir, v.args);
+				// (defines for its variants with -D js.minify.fields: `// fields defines: <define> ...`)
+				var args = v.args.copy();
+				var defs = ~/^\/\/ fields defines: (.*)$/m;
+				if (v.tag.contains("fields") && defs.match(src)) for (d in defs.matched(1).split(" ")) args = args.concat(["-D", d]);
+				var r = build(name, dir, args);
 				check('$name: ${v.tag} runs', r.ok, r.out);
 				if (!r.ok) continue;
 				check('$name: ${v.tag} prints as plain', r.out == plain.out, "plain:\n" + plain.out + "\n" + v.tag + ":\n" + r.out);

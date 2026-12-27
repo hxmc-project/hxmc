@@ -38,6 +38,7 @@ is an error.
 | `js.minify.fields` | bundled | With `js.minify`: fields get short names too ([Field names](#field-names)). |
 | `js.minify.fields=debug` | bundled | Fields get readable new names (`x_`, or `x_<n>` in a class family), with or without `js.minify`. For finding a name that should have been kept. |
 | `js.minify.fields_report` | bundled | Prints which names were kept and why; `=names` lists each name. Needs `js.minify.fields`. |
+| `js.minify.fields.except=<a>,<b>` | bundled | Keeps these field names as they are, everywhere: for fields that code outside the program reads by name where the program cannot show it. Needs `js.minify.fields`. |
 | `js.chunk.base=<expr>` | bundled | Where split files load from, as a JavaScript expression. Default: the main file's address. |
 | `js.chunk.hash_length=<n>` | bundled | Hash characters in a split file's name. Default 8. |
 | `js.dts` | bundled | Writes `<output>.d.ts` for what `@:expose` exposes ([Declarations for a bundle](#declarations-for-a-bundle)). |
@@ -269,7 +270,7 @@ an extern (React's `createElement(View, props)`) is not shared, unless
 reflection reads it: the outside constructs it, and reads only the statics it
 knows by name, which code marks `@:keep`. Mark a type `@:shared` for cases the
 code cannot show, such as a value that goes into `Dynamic` and is read by name
-elsewhere. `js.minify.fields=debug` and `js.minify.fields_report` help find
+elsewhere, or name its fields with `-D js.minify.fields.except=<a>,<b>`. `js.minify.fields=debug` and `js.minify.fields_report` help find
 a name that should have been kept.
 
 ## Source maps

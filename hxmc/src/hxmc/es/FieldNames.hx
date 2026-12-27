@@ -63,12 +63,13 @@ class FieldNames implements FieldSink {
 	// reflection call sites, for the report
 	final hits = new StringMap<Bool>();
 
-	// runtime: js.Hx, and the classes a compiler built on the generator adds to it
-	public function new(com:Gctx, runtime:Array<TClass>, debug:Bool) {
+	// runtime: js.Hx, and the classes a compiler built on the generator adds to it; except: names the build keeps
+	public function new(com:Gctx, runtime:Array<TClass>, debug:Bool, except:Array<String>) {
 		this.debug = debug;
 		this.com = com;
 		families();
 		for (k in KEEP) keep(k, "JavaScript reads it");
+		for (k in except) keep(k, "-D js.minify.fields.except");
 		for (c in runtime) runtimeNames(c);
 		for (f in com.includeFiles) words(sys.io.File.getContent(f.file), "an included file");
 		for (t in com.types) switch t {

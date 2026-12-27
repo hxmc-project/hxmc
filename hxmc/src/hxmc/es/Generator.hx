@@ -751,7 +751,7 @@ abstract class Generator {
 	function lowerAll() {
 		propsOn = options.properties != null;
 		switch options.layout {
-			case Bundled(b) if (fieldNames == null && b.fieldNames != null): fieldNames = new FieldNames(com, runtimeClasses, b.fieldNames.debug);
+			case Bundled(b) if (fieldNames == null && b.fieldNames != null): fieldNames = new FieldNames(com, runtimeClasses, b.fieldNames.debug, b.fieldNames.except);
 			case _:
 		}
 		var units:Array<Lowering> = [];
