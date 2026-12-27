@@ -1,0 +1,1552 @@
+{
+ "results": {
+  "bcrypt": {
+   "hlc": {
+    "cc_s": 2.55,
+    "build_s": 2.75,
+    "times": [
+     1.743,
+     1.761,
+     1.778,
+     1.767,
+     1.767
+    ],
+    "max": 1.778,
+    "haxe_s": 0.2,
+    "median": 1.767,
+    "check": "ok",
+    "cpu": 1.74,
+    "min": 1.743,
+    "size": 616208,
+    "gzip": 199731,
+    "rss_mb": 3.9
+   },
+   "hl": {
+    "build_s": 0.17,
+    "times": [
+     4.861,
+     4.96,
+     4.776,
+     4.696,
+     4.717
+    ],
+    "max": 4.96,
+    "haxe_s": 0.17,
+    "median": 4.776,
+    "check": "ok",
+    "cpu": 4.75,
+    "min": 4.696,
+    "size": 192642,
+    "gzip": 116160,
+    "rss_mb": 4.8
+   },
+   "js": {
+    "build_s": 0.23,
+    "times": [
+     1.763,
+     1.751,
+     1.782,
+     1.752,
+     1.743
+    ],
+    "max": 1.782,
+    "haxe_s": 0.23,
+    "median": 1.752,
+    "check": "ok",
+    "cpu": 1.75,
+    "min": 1.743,
+    "size": 136561,
+    "gzip": 87954,
+    "rss_mb": 54.6
+   },
+   "hxmc": {
+    "build_s": 0.67,
+    "times": [
+     1.439,
+     1.43,
+     1.445,
+     1.433,
+     1.487
+    ],
+    "max": 1.487,
+    "haxe_s": 0.67,
+    "median": 1.439,
+    "check": "ok",
+    "cpu": 1.41,
+    "min": 1.43,
+    "size": 394168,
+    "gzip": 212911,
+    "rss_mb": 4.2
+   },
+   "cpp": {
+    "cc_s": 6.61,
+    "build_s": 6.73,
+    "times": [
+     1.523,
+     1.513,
+     1.505,
+     1.525,
+     1.574
+    ],
+    "max": 1.574,
+    "haxe_s": 0.12,
+    "median": 1.523,
+    "check": "ok",
+    "cpu": 1.49,
+    "min": 1.505,
+    "size": 1898272,
+    "gzip": 536269,
+    "rss_mb": 13.4
+   },
+   "hxmc-wasm": {
+    "build_s": 0.65,
+    "times": [
+     1.637,
+     1.611,
+     1.603,
+     1.595,
+     1.657
+    ],
+    "max": 1.657,
+    "haxe_s": 0.65,
+    "median": 1.611,
+    "check": "ok",
+    "cpu": 1.6,
+    "min": 1.595,
+    "size": 239298,
+    "gzip": 136497,
+    "rss_mb": 60.4
+   },
+   "jvm": {
+    "build_s": 0.3,
+    "times": [
+     1.624,
+     1.615,
+     1.641,
+     1.623,
+     1.655
+    ],
+    "max": 1.655,
+    "haxe_s": 0.3,
+    "median": 1.624,
+    "check": "ok",
+    "cpu": 1.67,
+    "min": 1.615,
+    "size": 165155,
+    "gzip": 158766,
+    "rss_mb": 48.3
+   }
+  },
+  "sha512": {
+   "hlc": {
+    "cc_s": 3.06,
+    "build_s": 3.31,
+    "times": [
+     0.055,
+     0.054,
+     0.053,
+     0.053,
+     0.055
+    ],
+    "max": 0.055,
+    "haxe_s": 0.25,
+    "median": 0.054,
+    "check": "ok",
+    "cpu": 0.03,
+    "min": 0.053,
+    "size": 597432,
+    "gzip": 189134,
+    "rss_mb": 4.3
+   },
+   "hl": {
+    "build_s": 0.2,
+    "times": [
+     0.113,
+     0.114,
+     0.112,
+     0.116,
+     0.114
+    ],
+    "max": 0.116,
+    "haxe_s": 0.2,
+    "median": 0.114,
+    "check": "ok",
+    "cpu": 0.09,
+    "min": 0.112,
+    "size": 173333,
+    "gzip": 106948,
+    "rss_mb": 5.3
+   },
+   "js": {
+    "build_s": 0.28,
+    "times": [
+     0.258,
+     0.25,
+     0.255,
+     0.267,
+     0.256
+    ],
+    "max": 0.267,
+    "haxe_s": 0.28,
+    "median": 0.256,
+    "check": "ok",
+    "cpu": 0.26,
+    "min": 0.25,
+    "size": 130018,
+    "gzip": 82829,
+    "rss_mb": 72.2
+   },
+   "hxmc": {
+    "build_s": 0.88,
+    "times": [
+     0.039,
+     0.042,
+     0.033,
+     0.045,
+     0.032
+    ],
+    "max": 0.045,
+    "haxe_s": 0.88,
+    "median": 0.039,
+    "check": "ok",
+    "cpu": 0.01,
+    "min": 0.032,
+    "size": 381288,
+    "gzip": 202349,
+    "rss_mb": 5.5
+   },
+   "cpp": {
+    "cc_s": 9.72,
+    "build_s": 9.87,
+    "times": [
+     0.037,
+     0.036,
+     0.036,
+     0.036,
+     0.036
+    ],
+    "max": 0.037,
+    "haxe_s": 0.15,
+    "median": 0.036,
+    "check": "ok",
+    "cpu": 0.01,
+    "min": 0.036,
+    "size": 1976096,
+    "gzip": 539789,
+    "rss_mb": 22.3
+   },
+   "hxmc-wasm": {
+    "build_s": 0.86,
+    "times": [
+     0.107,
+     0.092,
+     0.094,
+     0.092,
+     0.091
+    ],
+    "max": 0.107,
+    "haxe_s": 0.86,
+    "median": 0.092,
+    "check": "ok",
+    "cpu": 0.08,
+    "min": 0.091,
+    "size": 217808,
+    "gzip": 125633,
+    "rss_mb": 64.7
+   },
+   "jvm": {
+    "build_s": 0.39,
+    "times": [
+     0.162,
+     0.178,
+     0.181,
+     0.156,
+     0.157
+    ],
+    "max": 0.181,
+    "haxe_s": 0.39,
+    "median": 0.162,
+    "check": "ok",
+    "cpu": 0.3,
+    "min": 0.156,
+    "size": 151541,
+    "gzip": 146229,
+    "rss_mb": 60.1
+   }
+  },
+  "sha256": {
+   "hlc": {
+    "cc_s": 2.04,
+    "build_s": 2.21,
+    "times": [
+     0.226,
+     0.226,
+     0.232,
+     0.232,
+     0.254
+    ],
+    "max": 0.254,
+    "haxe_s": 0.17,
+    "median": 0.232,
+    "check": "ok",
+    "cpu": 0.21,
+    "min": 0.226,
+    "size": 578792,
+    "gzip": 185276,
+    "rss_mb": 7.3
+   },
+   "hl": {
+    "build_s": 0.13,
+    "times": [
+     0.567,
+     0.574,
+     0.576,
+     0.638,
+     0.573
+    ],
+    "max": 0.638,
+    "haxe_s": 0.13,
+    "median": 0.574,
+    "check": "ok",
+    "cpu": 0.55,
+    "min": 0.567,
+    "size": 165827,
+    "gzip": 104518,
+    "rss_mb": 8.2
+   },
+   "js": {
+    "build_s": 0.2,
+    "times": [
+     0.185,
+     0.18,
+     0.188,
+     0.186,
+     0.185
+    ],
+    "max": 0.188,
+    "haxe_s": 0.2,
+    "median": 0.185,
+    "check": "ok",
+    "cpu": 0.18,
+    "min": 0.18,
+    "size": 115957,
+    "gzip": 80271,
+    "rss_mb": 58.8
+   },
+   "hxmc": {
+    "build_s": 0.62,
+    "times": [
+     0.11,
+     0.109,
+     0.113,
+     0.12,
+     0.12
+    ],
+    "max": 0.12,
+    "haxe_s": 0.62,
+    "median": 0.113,
+    "check": "ok",
+    "cpu": 0.08,
+    "min": 0.109,
+    "size": 368584,
+    "gzip": 199593,
+    "rss_mb": 16.6
+   },
+   "cpp": {
+    "cc_s": 5.48,
+    "build_s": 5.59,
+    "times": [
+     0.16,
+     0.157,
+     0.16,
+     0.162,
+     0.164
+    ],
+    "max": 0.164,
+    "haxe_s": 0.11,
+    "median": 0.16,
+    "check": "ok",
+    "cpu": 0.14,
+    "min": 0.157,
+    "size": 1943328,
+    "gzip": 542455,
+    "rss_mb": 31.2
+   },
+   "hxmc-wasm": {
+    "build_s": 0.6,
+    "times": [
+     0.185,
+     0.191,
+     0.185,
+     0.192,
+     0.194
+    ],
+    "max": 0.194,
+    "haxe_s": 0.6,
+    "median": 0.191,
+    "check": "ok",
+    "cpu": 0.19,
+    "min": 0.185,
+    "size": 214472,
+    "gzip": 123958,
+    "rss_mb": 76.8
+   },
+   "jvm": {
+    "build_s": 0.27,
+    "times": [
+     0.193,
+     0.143,
+     0.161,
+     0.147,
+     0.149
+    ],
+    "max": 0.193,
+    "haxe_s": 0.27,
+    "median": 0.149,
+    "check": "ok",
+    "cpu": 0.25,
+    "min": 0.143,
+    "size": 141758,
+    "gzip": 137087,
+    "rss_mb": 63
+   }
+  },
+  "binarytrees": {
+   "hlc": {
+    "cc_s": 3.07,
+    "build_s": 3.22,
+    "times": [
+     4.792,
+     4.787,
+     4.717,
+     4.714,
+     4.689
+    ],
+    "max": 4.792,
+    "haxe_s": 0.15,
+    "median": 4.717,
+    "check": "ok",
+    "cpu": 5.38,
+    "min": 4.689,
+    "size": 363992,
+    "gzip": 86408,
+    "rss_mb": 7.7
+   },
+   "hl": {
+    "build_s": 0.13,
+    "times": [
+     5.845,
+     5.783,
+     5.809,
+     5.843,
+     5.852
+    ],
+    "max": 5.852,
+    "haxe_s": 0.13,
+    "median": 5.843,
+    "check": "ok",
+    "cpu": 6.08,
+    "min": 5.783,
+    "size": 57755,
+    "gzip": 24401,
+    "rss_mb": 7.8
+   },
+   "js": {
+    "build_s": 0.22,
+    "times": [
+     0.899,
+     0.903,
+     0.9,
+     0.899,
+     0.906
+    ],
+    "max": 0.906,
+    "haxe_s": 0.22,
+    "median": 0.9,
+    "check": "ok",
+    "cpu": 0.98,
+    "min": 0.899,
+    "size": 10226,
+    "gzip": 2895,
+    "rss_mb": 84.8
+   },
+   "hxmc": {
+    "build_s": 0.73,
+    "times": [
+     0.46,
+     0.461,
+     0.459,
+     0.462,
+     0.458
+    ],
+    "max": 0.462,
+    "haxe_s": 0.73,
+    "median": 0.46,
+    "check": "ok",
+    "cpu": 0.44,
+    "min": 0.458,
+    "size": 244408,
+    "gzip": 114249,
+    "rss_mb": 116.9
+   },
+   "cpp": {
+    "cc_s": 3.47,
+    "build_s": 3.57,
+    "times": [
+     0.626,
+     0.643,
+     0.669,
+     0.636,
+     0.666
+    ],
+    "max": 0.669,
+    "haxe_s": 0.1,
+    "median": 0.643,
+    "check": "ok",
+    "cpu": 0.87,
+    "min": 0.626,
+    "size": 1660704,
+    "gzip": 399856,
+    "rss_mb": 26.6
+   },
+   "hxmc-wasm": {
+    "build_s": 0.66,
+    "times": [
+     0.698,
+     0.691,
+     0.693,
+     0.708,
+     0.689
+    ],
+    "max": 0.708,
+    "haxe_s": 0.66,
+    "median": 0.693,
+    "check": "ok",
+    "cpu": 0.7,
+    "min": 0.689,
+    "size": 92336,
+    "gzip": 39327,
+    "rss_mb": 119.4
+   },
+   "jvm": {
+    "build_s": 0.28,
+    "times": [
+     0.577,
+     0.461,
+     0.462,
+     0.466,
+     0.455
+    ],
+    "max": 0.577,
+    "haxe_s": 0.28,
+    "median": 0.462,
+    "check": "ok",
+    "cpu": 0.47,
+    "min": 0.455,
+    "size": 63220,
+    "gzip": 58355,
+    "rss_mb": 305.7
+   }
+  },
+  "formatter_noio": {
+   "hlc": {
+    "cc_s": 11.47,
+    "build_s": 12.04,
+    "times": [
+     13.637,
+     13.722,
+     13.347
+    ],
+    "max": 13.722,
+    "haxe_s": 0.57,
+    "median": 13.637,
+    "check": "ok",
+    "cpu": 14.16,
+    "min": 13.347,
+    "size": 1653704,
+    "gzip": 472956,
+    "rss_mb": 15.8
+   },
+   "hl": {
+    "build_s": 0.48,
+    "times": [
+     14.613,
+     14.676,
+     14.513
+    ],
+    "max": 14.676,
+    "haxe_s": 0.48,
+    "median": 14.613,
+    "check": "ok",
+    "cpu": 16.75,
+    "min": 14.513,
+    "size": 351073,
+    "gzip": 155353,
+    "rss_mb": 18
+   },
+   "js": {
+    "build_s": 0.47,
+    "times": [
+     12.278,
+     12.732,
+     12.092
+    ],
+    "max": 12.732,
+    "haxe_s": 0.47,
+    "median": 12.278,
+    "check": "ok",
+    "cpu": 14.1,
+    "min": 12.092,
+    "size": 622936,
+    "gzip": 84634,
+    "rss_mb": 104.4
+   },
+   "hxmc": {
+    "build_s": 1.28,
+    "times": [
+     3.517,
+     3.539,
+     3.516,
+     3.43,
+     3.549
+    ],
+    "max": 3.549,
+    "haxe_s": 1.28,
+    "median": 3.517,
+    "check": "ok",
+    "cpu": 3.49,
+    "min": 3.43,
+    "size": 1577080,
+    "gzip": 535346,
+    "rss_mb": 261.5
+   },
+   "cpp": {
+    "cc_s": 90.03,
+    "build_s": 90.58,
+    "times": [
+     7.954,
+     8.292,
+     7.942,
+     7.788,
+     7.867
+    ],
+    "max": 8.292,
+    "haxe_s": 0.55,
+    "median": 7.942,
+    "check": "ok",
+    "cpu": 9.05,
+    "min": 7.788,
+    "size": 5736920,
+    "gzip": 1557165,
+    "rss_mb": 151.3
+   },
+   "hxmc-wasm": {
+    "build_s": 1.19,
+    "times": [
+     5.212,
+     5.247,
+     5.17,
+     5.123,
+     5.36
+    ],
+    "max": 5.36,
+    "haxe_s": 1.19,
+    "median": 5.212,
+    "check": "ok",
+    "cpu": 5.51,
+    "min": 5.123,
+    "size": 1152461,
+    "gzip": 245667,
+    "rss_mb": 125.5
+   },
+   "jvm": {
+    "build_s": 0.72,
+    "times": [
+     4.168,
+     4.099,
+     4.05,
+     3.855,
+     4.151
+    ],
+    "max": 4.168,
+    "haxe_s": 0.72,
+    "median": 4.099,
+    "check": "ok",
+    "cpu": 8.45,
+    "min": 3.855,
+    "size": 900958,
+    "gzip": 815535,
+    "rss_mb": 357.6
+   }
+  },
+  "nbody": {
+   "hlc": {
+    "cc_s": 1.86,
+    "build_s": 2.02,
+    "times": [
+     0.989,
+     1.001,
+     0.972,
+     0.975,
+     0.963
+    ],
+    "max": 1.001,
+    "haxe_s": 0.16,
+    "median": 0.975,
+    "check": "ok",
+    "cpu": 0.95,
+    "min": 0.963,
+    "size": 364936,
+    "gzip": 84846,
+    "rss_mb": 3.4
+   },
+   "hl": {
+    "build_s": 0.13,
+    "times": [
+     1.457,
+     1.428,
+     1.541,
+     1.456,
+     1.472
+    ],
+    "max": 1.541,
+    "haxe_s": 0.13,
+    "median": 1.457,
+    "check": "ok",
+    "cpu": 1.43,
+    "min": 1.428,
+    "size": 59930,
+    "gzip": 25630,
+    "rss_mb": 4.1
+   },
+   "js": {
+    "build_s": 0.21,
+    "times": [
+     0.552,
+     0.565,
+     0.566,
+     0.564,
+     0.561
+    ],
+    "max": 0.566,
+    "haxe_s": 0.21,
+    "median": 0.564,
+    "check": "ok",
+    "cpu": 0.57,
+    "min": 0.552,
+    "size": 13799,
+    "gzip": 3788,
+    "rss_mb": 51.8
+   },
+   "hxmc": {
+    "build_s": 0.66,
+    "times": [
+     0.481,
+     0.48,
+     0.476,
+     0.482,
+     0.48
+    ],
+    "max": 0.482,
+    "haxe_s": 0.66,
+    "median": 0.48,
+    "check": "ok",
+    "cpu": 0.45,
+    "min": 0.476,
+    "size": 248984,
+    "gzip": 116570,
+    "rss_mb": 0.3
+   },
+   "cpp": {
+    "cc_s": 1.94,
+    "build_s": 2.06,
+    "times": [
+     0.464,
+     0.481,
+     0.474,
+     0.473,
+     0.464
+    ],
+    "max": 0.481,
+    "haxe_s": 0.12,
+    "median": 0.473,
+    "check": "ok",
+    "cpu": 0.45,
+    "min": 0.464,
+    "size": 1681184,
+    "gzip": 404793,
+    "rss_mb": 5.2
+   },
+   "hxmc-wasm": {
+    "build_s": 0.63,
+    "times": [
+     0.571,
+     0.573,
+     0.551,
+     0.545,
+     0.56
+    ],
+    "max": 0.573,
+    "haxe_s": 0.63,
+    "median": 0.56,
+    "check": "ok",
+    "cpu": 0.54,
+    "min": 0.545,
+    "size": 96815,
+    "gzip": 41222,
+    "rss_mb": 55.3
+   },
+   "jvm": {
+    "build_s": 0.27,
+    "times": [
+     0.531,
+     0.545,
+     0.539,
+     0.547,
+     0.533
+    ],
+    "max": 0.547,
+    "haxe_s": 0.27,
+    "median": 0.539,
+    "check": "ok",
+    "cpu": 0.56,
+    "min": 0.531,
+    "size": 65674,
+    "gzip": 60854,
+    "rss_mb": 40.6
+   }
+  },
+  "alloc": {
+   "hlc": {
+    "cc_s": 3.11,
+    "build_s": 3.27,
+    "times": [
+     1.799,
+     1.807,
+     1.781,
+     1.726,
+     1.82
+    ],
+    "max": 1.82,
+    "haxe_s": 0.16,
+    "median": 1.799,
+    "check": "ok",
+    "cpu": 1.89,
+    "min": 1.726,
+    "size": 355840,
+    "gzip": 81980,
+    "rss_mb": 763.1
+   },
+   "hl": {
+    "build_s": 0.15,
+    "times": [
+     1.904,
+     1.914,
+     1.877,
+     1.828,
+     1.871
+    ],
+    "max": 1.914,
+    "haxe_s": 0.15,
+    "median": 1.877,
+    "check": "ok",
+    "cpu": 1.96,
+    "min": 1.828,
+    "size": 57595,
+    "gzip": 24367,
+    "rss_mb": 765.8
+   },
+   "js": {
+    "build_s": 0.22,
+    "times": [
+     5.917,
+     6.066,
+     6.028,
+     6.394,
+     5.82
+    ],
+    "max": 6.394,
+    "haxe_s": 0.22,
+    "median": 6.028,
+    "check": "ok",
+    "cpu": 8.82,
+    "min": 5.82,
+    "size": 12639,
+    "gzip": 3443,
+    "rss_mb": 1108.2
+   },
+   "hxmc": {
+    "build_s": 0.73,
+    "times": [
+     1.074,
+     1.044,
+     1.073,
+     1.035,
+     1.03
+    ],
+    "max": 1.074,
+    "haxe_s": 0.73,
+    "median": 1.044,
+    "check": "ok",
+    "cpu": 1.01,
+    "min": 1.03,
+    "size": 245480,
+    "gzip": 115701,
+    "rss_mb": 725.4
+   },
+   "cpp": {
+    "cc_s": 4.12,
+    "build_s": 4.23,
+    "times": [
+     1.134,
+     1.142,
+     1.166,
+     1.164,
+     1.158
+    ],
+    "max": 1.166,
+    "haxe_s": 0.11,
+    "median": 1.158,
+    "check": "ok",
+    "cpu": 1.49,
+    "min": 1.134,
+    "size": 1677088,
+    "gzip": 412648,
+    "rss_mb": 1133
+   },
+   "hxmc-wasm": {
+    "build_s": 0.7,
+    "times": [
+     1.21,
+     1.217,
+     1.211,
+     1.19,
+     1.2
+    ],
+    "max": 1.217,
+    "haxe_s": 0.7,
+    "median": 1.21,
+    "check": "ok",
+    "cpu": 1.25,
+    "min": 1.19,
+    "size": 97583,
+    "gzip": 41410,
+    "rss_mb": 1151
+   },
+   "jvm": {
+    "build_s": 0.28,
+    "times": [
+     1.242,
+     1.241,
+     1.259,
+     1.204,
+     1.248
+    ],
+    "max": 1.259,
+    "haxe_s": 0.28,
+    "median": 1.242,
+    "check": "ok",
+    "cpu": 1.96,
+    "min": 1.204,
+    "size": 66488,
+    "gzip": 61260,
+    "rss_mb": 1569.4
+   }
+  },
+  "mandelbrot": {
+   "hlc": {
+    "cc_s": 2.09,
+    "build_s": 2.24,
+    "times": [
+     35.274,
+     35.211,
+     35.269
+    ],
+    "max": 35.274,
+    "haxe_s": 0.15,
+    "median": 35.269,
+    "check": "ok",
+    "cpu": 35.58,
+    "min": 35.211,
+    "size": 361176,
+    "gzip": 83906,
+    "rss_mb": 7.4
+   },
+   "hl": {
+    "build_s": 0.13,
+    "times": [
+     36.137,
+     37.049,
+     36.218
+    ],
+    "max": 37.049,
+    "haxe_s": 0.13,
+    "median": 36.218,
+    "check": "ok",
+    "cpu": 36.58,
+    "min": 36.137,
+    "size": 58450,
+    "gzip": 24911,
+    "rss_mb": 7.7
+   },
+   "js": {
+    "build_s": 0.22,
+    "times": [
+     0.624,
+     0.625,
+     0.621,
+     0.624,
+     0.621
+    ],
+    "max": 0.625,
+    "haxe_s": 0.22,
+    "median": 0.624,
+    "check": "ok",
+    "cpu": 0.61,
+    "min": 0.621,
+    "size": 10683,
+    "gzip": 3095,
+    "rss_mb": 59.7
+   },
+   "hxmc": {
+    "build_s": 0.67,
+    "times": [
+     0.241,
+     0.246,
+     0.241,
+     0.24,
+     0.24
+    ],
+    "max": 0.246,
+    "haxe_s": 0.67,
+    "median": 0.241,
+    "check": "ok",
+    "cpu": 0.22,
+    "min": 0.24,
+    "size": 244984,
+    "gzip": 114890,
+    "rss_mb": 3.7
+   },
+   "cpp": {
+    "cc_s": 2.29,
+    "build_s": 2.4,
+    "times": [
+     1.162,
+     1.178,
+     1.125,
+     1.168,
+     1.171
+    ],
+    "max": 1.178,
+    "haxe_s": 0.1,
+    "median": 1.168,
+    "check": "ok",
+    "cpu": 2.13,
+    "min": 1.125,
+    "size": 1677088,
+    "gzip": 403125,
+    "rss_mb": 29.9
+   },
+   "hxmc-wasm": {
+    "build_s": 0.67,
+    "times": [
+     0.444,
+     0.434,
+     0.435,
+     0.438,
+     0.433
+    ],
+    "max": 0.444,
+    "haxe_s": 0.67,
+    "median": 0.435,
+    "check": "ok",
+    "cpu": 0.42,
+    "min": 0.433,
+    "size": 95022,
+    "gzip": 40811,
+    "rss_mb": 58.5
+   },
+   "jvm": {
+    "build_s": 0.28,
+    "times": [
+     0.781,
+     0.803,
+     0.795,
+     0.79,
+     0.749
+    ],
+    "max": 0.803,
+    "haxe_s": 0.28,
+    "median": 0.79,
+    "check": "ok",
+    "cpu": 0.83,
+    "min": 0.749,
+    "size": 65014,
+    "gzip": 60078,
+    "rss_mb": 530.5
+   }
+  },
+  "json": {
+   "hlc": {
+    "cc_s": 3.63,
+    "build_s": 3.84,
+    "times": [
+     1.264,
+     1.258,
+     1.272,
+     1.267,
+     1.265
+    ],
+    "max": 1.272,
+    "haxe_s": 0.21,
+    "median": 1.265,
+    "check": "ok",
+    "cpu": 1.32,
+    "min": 1.258,
+    "size": 400408,
+    "gzip": 95184,
+    "rss_mb": 97.5
+   },
+   "hl": {
+    "build_s": 0.18,
+    "times": [
+     1.563,
+     1.569,
+     1.574,
+     1.589,
+     1.585
+    ],
+    "max": 1.589,
+    "haxe_s": 0.18,
+    "median": 1.574,
+    "check": "ok",
+    "cpu": 1.63,
+    "min": 1.563,
+    "size": 67233,
+    "gzip": 29900,
+    "rss_mb": 99.5
+   },
+   "js": {
+    "build_s": 0.27,
+    "times": [
+     0.298,
+     0.294,
+     0.299,
+     0.295,
+     0.29
+    ],
+    "max": 0.299,
+    "haxe_s": 0.27,
+    "median": 0.295,
+    "check": "ok",
+    "cpu": 0.34,
+    "min": 0.29,
+    "size": 12705,
+    "gzip": 3156,
+    "rss_mb": 106.5
+   },
+   "hxmc": {
+    "build_s": 0.97,
+    "times": [
+     0.328,
+     0.323,
+     0.343,
+     0.328,
+     0.329
+    ],
+    "max": 0.343,
+    "haxe_s": 0.97,
+    "median": 0.328,
+    "check": "ok",
+    "cpu": 0.3,
+    "min": 0.323,
+    "size": 318984,
+    "gzip": 146955,
+    "rss_mb": 123.7
+   },
+   "cpp": {
+    "cc_s": 12.76,
+    "build_s": 12.94,
+    "times": [
+     0.54,
+     0.546,
+     0.545,
+     0.542,
+     0.548
+    ],
+    "max": 0.548,
+    "haxe_s": 0.19,
+    "median": 0.545,
+    "check": "ok",
+    "cpu": 0.61,
+    "min": 0.54,
+    "size": 1910560,
+    "gzip": 462762,
+    "rss_mb": 149.1
+   },
+   "hxmc-wasm": {
+    "build_s": 0.88,
+    "times": [
+     0.55,
+     0.533,
+     0.538,
+     0.54,
+     0.551
+    ],
+    "max": 0.551,
+    "haxe_s": 0.88,
+    "median": 0.54,
+    "check": "ok",
+    "cpu": 0.61,
+    "min": 0.533,
+    "size": 178518,
+    "gzip": 67439,
+    "rss_mb": 196.6
+   },
+   "jvm": {
+    "build_s": 0.38,
+    "times": [
+     0.826,
+     0.685,
+     0.68,
+     0.703,
+     0.706
+    ],
+    "max": 0.826,
+    "haxe_s": 0.38,
+    "median": 0.703,
+    "check": "ok",
+    "cpu": 1.44,
+    "min": 0.68,
+    "size": 98004,
+    "gzip": 90849,
+    "rss_mb": 372
+   }
+  },
+  "mandelbrot_anon": {
+   "hlc": {
+    "cc_s": 2.57,
+    "build_s": 2.78,
+    "times": [
+     37.981,
+     38.221,
+     38.651
+    ],
+    "max": 38.651,
+    "haxe_s": 0.21,
+    "median": 38.221,
+    "check": "ok",
+    "cpu": 38.66,
+    "min": 37.981,
+    "size": 364552,
+    "gzip": 84625,
+    "rss_mb": 9.1
+   },
+   "hl": {
+    "build_s": 0.18,
+    "times": [
+     39.152,
+     39.614,
+     38.871
+    ],
+    "max": 39.614,
+    "haxe_s": 0.18,
+    "median": 39.152,
+    "check": "ok",
+    "cpu": 39.6,
+    "min": 38.871,
+    "size": 58275,
+    "gzip": 24796,
+    "rss_mb": 9.4
+   },
+   "js": {
+    "build_s": 0.27,
+    "times": [
+     0.813,
+     0.813,
+     0.809,
+     0.808,
+     0.811
+    ],
+    "max": 0.813,
+    "haxe_s": 0.27,
+    "median": 0.811,
+    "check": "ok",
+    "cpu": 0.8,
+    "min": 0.808,
+    "size": 10503,
+    "gzip": 3051,
+    "rss_mb": 59.5
+   },
+   "hxmc": {
+    "build_s": 0.89,
+    "times": [
+     0.42,
+     0.423,
+     0.42,
+     0.42,
+     0.42
+    ],
+    "max": 0.423,
+    "haxe_s": 0.89,
+    "median": 0.42,
+    "check": "ok",
+    "cpu": 0.4,
+    "min": 0.42,
+    "size": 244984,
+    "gzip": 115449,
+    "rss_mb": 3.7
+   },
+   "cpp": {
+    "cc_s": 3.81,
+    "build_s": 3.94,
+    "times": [
+     6.17,
+     6.228,
+     6.18,
+     6.155,
+     6.089
+    ],
+    "max": 6.228,
+    "haxe_s": 0.13,
+    "median": 6.17,
+    "check": "ok",
+    "cpu": 7.67,
+    "min": 6.089,
+    "size": 1672992,
+    "gzip": 404016,
+    "rss_mb": 29.8
+   },
+   "hxmc-wasm": {
+    "build_s": 0.87,
+    "times": [
+     1.116,
+     1.118,
+     1.116,
+     1.131,
+     1.135
+    ],
+    "max": 1.135,
+    "haxe_s": 0.87,
+    "median": 1.118,
+    "check": "ok",
+    "cpu": 1.11,
+    "min": 1.116,
+    "size": 95760,
+    "gzip": 41000,
+    "rss_mb": 67.9
+   },
+   "jvm": {
+    "build_s": 0.37,
+    "times": [
+     1.017,
+     1.011,
+     1.007,
+     1.039,
+     1.01
+    ],
+    "max": 1.039,
+    "haxe_s": 0.37,
+    "median": 1.011,
+    "check": "ok",
+    "cpu": 1.09,
+    "min": 1.007,
+    "size": 65362,
+    "gzip": 60475,
+    "rss_mb": 695.5
+   }
+  }
+ },
+ "ref": "main",
+ "checks": {
+  "bcrypt": {
+   "outputs": {},
+   "differ": [],
+   "output": "$2b$06$abcdefghijklmnopqrstuur0Z3dmFplzPfJm9OqsdmkujIc/RnkPq true true\n$2b$07$ABCDEFGHIJKLMNOPQRSTUuzbv1GEJgBZ8n9XatWNJZYUo.XPsZlnS true true\n$2a$06$0123456789./abcdefghiu1cyIjuOiisaHWVYO1b.Bg5rOrq7len6 true true\n$2b$04$zyxwvutsrqponmlkjihgfeW9/vNJmOpwwHKysEymPQOGqvA9nJwZS true true\n$2b$06$abcdefghijklmnopqrstuuZK8uw85di/vKXwTnPtGqOzkABETF97. true true\n$2b$07$ABCDEFGHIJKLMNOPQRSTUuUPEKic9tJ5elYsIcgSIFfQCDIW0FJte true true\n$2a$06$0123456789./abcdefghiucYbk4jkW4dlPLiJymTfBwnQeLtHCQii true true\n$2b$04$zyxwvutsrqponmlkjihgfeZJ9rzMmxead3vThSe45jko7XXkHmgjK true true\nrandom salt: true\n"
+  },
+  "sha512": {
+   "outputs": {},
+   "differ": [],
+   "output": "c899c5e201570e95a090f95292bd003e192252329b0f3613807e54d33fbddb9c69d9c5982308f64c06312fe41a7476c14b5f7c714a5b01b0c5aafb80ee8ad182\n73cf2d80e331dc315e724028454eae2b983ba4cdba9aff47abbdd8404cc7167d482914bf57155c0186b1ca9193314b5a01f3cb8ca6732a5d5f0fd7b02a759b93\n9950887383fec48e347bcb678785628286a46c05278051a9c53072891591463bcf971f1df75fb83184987a86418e3ba664c43b754e7d01fd981a9a081a67d767\n"
+  },
+  "sha256": {
+   "outputs": {},
+   "differ": [],
+   "output": "7ba74d2c16a3755b1c59ce0e76041f8b2f52daa3e6ac9861661dedf81de66e8a\n0f62ebc1c34f1c458fa031d7309a61b1701f7283fdc297d8e9fc156be6e05026\n1b4dcb997a363521459effdaa51def5235ad2ab79456744c737242e77fa03dfc\n"
+  },
+  "binarytrees": {
+   "outputs": {},
+   "differ": [],
+   "output": "32768 trees of depth 8 check: -32768\n8192 trees of depth 10 check: -8192\n2048 trees of depth 12 check: -2048\n512 trees of depth 14 check: -512\nresult 26112\n"
+  },
+  "formatter_noio": {
+   "outputs": {},
+   "differ": [],
+   "output": "36 files, 72 formatted, 0 failed, 518814 chars, sha256 d08237c1aa1c6a6b7ffd0baceb3643bc5af6e8c2c4b0598caafffb7fca91bc29\n"
+  },
+  "nbody": {
+   "outputs": {},
+   "differ": [],
+   "output": "energy before -169075164\nenergy after -169077842, result -169077\n"
+  },
+  "alloc": {
+   "outputs": {},
+   "differ": [],
+   "output": "alloc 100: compare signs 19844, byte sum 14376448\nalloc 1000: compare signs 19844, byte sum 14376448\nalloc 101: compare signs 19844, byte sum 14376448\nalloc 1001: compare signs 19844, byte sum 14376448\nalloc 102: compare signs 19844, byte sum 14376448\n"
+  },
+  "mandelbrot": {
+   "outputs": {},
+   "differ": [],
+   "output": "pixels 437500, iterations 97931565, rgb sums 24827603 86391909 1570590\n"
+  },
+  "json": {
+   "outputs": {},
+   "differ": [],
+   "output": "schema length 30383, digest 130755381 = 130755381\nlist length 607681, 20 items, digest 30073737643\n5b312c322e352c2d302e3337352c3132333435363738392c302e312c747275652c6e756c6c2c225c225c5c2f5c6ec3a9f09f9880225d\n"
+  },
+  "mandelbrot_anon": {
+   "outputs": {},
+   "differ": [],
+   "output": "pixels 437500, iterations 97931565, rgb sums 24827603 86391909 1570590\n"
+  }
+ },
+ "method": "median of 5 runs per target, interleaved (3 when a run takes over 10 s); wall time of the whole process (start-up, JIT and module compilation included); peak RSS from getrusage; builds cold, compile time as haxe_s (the Haxe compiler: hxmc's whole build, the port's generation for the others) and cc_s (cpp, hlc: the C++ or C compiler), build_s their sum",
+ "schema": 1,
+ "short": "91ed235",
+ "versions": {
+  "hxcpp": "e638733",
+  "gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "java": "openjdk version \"21.0.13.1\" 2026-11-17 LTS",
+  "hxjava": "f8c7dc6",
+  "runner": "d921d5c",
+  "hashlink": "1.16 (hl-ver 1.16.0)",
+  "hxnodejs": "f88685a",
+  "node": "v22.23.5"
+ },
+ "run_url": "https://github.com/hxmc-project/hxmc/actions/runs/52094580250",
+ "runs": 5,
+ "machine": {
+  "runner": "ubuntu24 20261129.29.1",
+  "cpu": "AMD EPYC 9V45 96-Core Processor / Intel(R) Xeon(R) 6975P-C / Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz / Intel(R) Xeon(R) 6973P-C",
+  "memory_gb": 15.6,
+  "os": "Linux 7.0.0-1020-azure",
+  "cores": 4
+ },
+ "targets": [
+  "hxmc",
+  "hxmc-wasm",
+  "cpp",
+  "jvm",
+  "js",
+  "hlc",
+  "hl"
+ ],
+ "date": "2026-12-27T10:26:49Z",
+ "seconds": 524,
+ "commit": "91ed2357a69bea44311ce17a57241080c532cea0",
+ "cases": [
+  "alloc",
+  "bcrypt",
+  "binarytrees",
+  "json",
+  "mandelbrot",
+  "mandelbrot_anon",
+  "nbody",
+  "sha256",
+  "sha512",
+  "formatter_noio"
+ ],
+ "source": "ci",
+ "machines": {
+  "bcrypt": {
+   "host": "GitHub Actions 1000004294",
+   "shard": 3,
+   "runner": "ubuntu24 20261129.29.1",
+   "cpu": "AMD EPYC 9V45 96-Core Processor",
+   "memory_gb": 15.6,
+   "os": "Linux 7.0.0-1020-azure",
+   "cores": 4
+  },
+  "sha512": {
+   "host": "GitHub Actions 1000004296",
+   "shard": 1,
+   "runner": "ubuntu24 20261129.29.1",
+   "cpu": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz",
+   "memory_gb": 15.6,
+   "os": "Linux 7.0.0-1020-azure",
+   "cores": 4
+  },
+  "sha256": {
+   "host": "GitHub Actions 1000004294",
+   "shard": 3,
+   "runner": "ubuntu24 20261129.29.1",
+   "cpu": "AMD EPYC 9V45 96-Core Processor",
+   "memory_gb": 15.6,
+   "os": "Linux 7.0.0-1020-azure",
+   "cores": 4
+  },
+  "binarytrees": {
+   "host": "GitHub Actions 1000004291",
+   "shard": 2,
+   "runner": "ubuntu24 20261129.29.1",
+   "cpu": "Intel(R) Xeon(R) 6975P-C",
+   "memory_gb": 15.3,
+   "os": "Linux 7.0.0-1018-aws",
+   "cores": 4
+  },
+  "formatter_noio": {
+   "host": "GitHub Actions 1000004295",
+   "shard": 0,
+   "runner": "ubuntu24 20261129.29.1",
+   "cpu": "Intel(R) Xeon(R) 6973P-C",
+   "memory_gb": 15.6,
+   "os": "Linux 7.0.0-1020-azure",
+   "cores": 4
+  },
+  "nbody": {
+   "host": "GitHub Actions 1000004294",
+   "shard": 3,
+   "runner": "ubuntu24 20261129.29.1",
+   "cpu": "AMD EPYC 9V45 96-Core Processor",
+   "memory_gb": 15.6,
+   "os": "Linux 7.0.0-1020-azure",
+   "cores": 4
+  },
+  "alloc": {
+   "host": "GitHub Actions 1000004294",
+   "shard": 3,
+   "runner": "ubuntu24 20261129.29.1",
+   "cpu": "AMD EPYC 9V45 96-Core Processor",
+   "memory_gb": 15.6,
+   "os": "Linux 7.0.0-1020-azure",
+   "cores": 4
+  },
+  "mandelbrot": {
+   "host": "GitHub Actions 1000004291",
+   "shard": 2,
+   "runner": "ubuntu24 20261129.29.1",
+   "cpu": "Intel(R) Xeon(R) 6975P-C",
+   "memory_gb": 15.3,
+   "os": "Linux 7.0.0-1018-aws",
+   "cores": 4
+  },
+  "json": {
+   "host": "GitHub Actions 1000004296",
+   "shard": 1,
+   "runner": "ubuntu24 20261129.29.1",
+   "cpu": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz",
+   "memory_gb": 15.6,
+   "os": "Linux 7.0.0-1020-azure",
+   "cores": 4
+  },
+  "mandelbrot_anon": {
+   "host": "GitHub Actions 1000004296",
+   "shard": 1,
+   "runner": "ubuntu24 20261129.29.1",
+   "cpu": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz",
+   "memory_gb": 15.6,
+   "os": "Linux 7.0.0-1020-azure",
+   "cores": 4
+  }
+ }
+}
