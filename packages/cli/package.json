@@ -43,6 +43,6 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/benmerckx/hxmc.git"
+    "url": "git+https://github.com/hxmc-project/hxmc.git"
   }
 }

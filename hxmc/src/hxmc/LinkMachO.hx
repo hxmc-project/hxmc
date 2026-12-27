@@ -218,6 +218,21 @@ class LinkMachO extends LinkCore {
 				base.relocs.push(new Reloc(4, RA64AddLo12, extra.sym("hxmc_tls_start"), 0));
 				base.buf.u32(0xF9400010); // ldr x16, [x0]
 				base.buf.u32(0xD61F0200); // br x16
+				// hxmc_tls_slow: slow path of a64.Emit's inline TLSBASE; saves x0 and
+				// lr, calls the TLV thunk, returns the block in x16 (preserves all
+				// other allocatable registers)
+				var slowAt = base.buf.len;
+				base.buf.u32(0xA9BF7BE0); // stp x0, x30, [sp, #-16]!
+				base.relocs.push(new Reloc(base.buf.len, RA64AdrPage21, extra.sym("hxmc_tls_start"), 0));
+				base.buf.u32(0x90000000); // adrp x0, hxmc_tls_start
+				base.relocs.push(new Reloc(base.buf.len, RA64AddLo12, extra.sym("hxmc_tls_start"), 0));
+				base.buf.u32(0x91000000); // add x0, x0, :lo12:hxmc_tls_start
+				base.buf.u32(0xF9400010); // ldr x16, [x0]
+				base.buf.u32(0xD63F0200); // blr x16
+				base.buf.u32(0xAA0003F0); // mov x16, x0
+				base.buf.u32(0xA8C17BE0); // ldp x0, x30, [sp], #16
+				base.buf.u32(0xD65F03C0); // ret
+				extra.define("hxmc_tls_slow", base, slowAt, base.buf.len - slowAt);
 			} else {
 				for (b in [0x48, 0x8D, 0x3D, 0, 0, 0, 0]) // lea rdi, [rip + hxmc_tls_start]
 					base.buf.u8(b);
@@ -226,7 +241,7 @@ class LinkMachO extends LinkCore {
 				base.buf.u8(0x27);
 			}
 			extra.sections.push(base);
-			extra.define("hxmc_tls_base", base, 0, base.buf.len);
+			extra.define("hxmc_tls_base", base, 0, arm ? 16 : base.buf.len);
 		}
 		var stubs = new Section("__TEXT,__stubs", Text, 16);
 		got = new Section("__DATA,__got", Data, 8);
@@ -245,6 +260,7 @@ class LinkMachO extends LinkCore {
 		if (tls.length > 0) {
 			globals.set("hxmc_tls_start", extra.sym("hxmc_tls_start"));
 			globals.set("hxmc_tls_base", extra.sym("hxmc_tls_base"));
+			if (arm) globals.set("hxmc_tls_slow", extra.sym("hxmc_tls_slow"));
 		}
 		// slots (gotKey) and stubs
 		var stubOf = new Map<String, Int>();

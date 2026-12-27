@@ -710,59 +710,60 @@ class Asm {
 		if (fixups.length == 0) return x -> x;
 		// (this function's: the map keeps them)
 		var fixups = this.fixups;
-		fixups.sort((x, y) -> x.at - y.at);
-		// shrink: a fixup is short when its displacement fits; removing bytes only shortens distances
-		var short = new haxe.ds.Vector<Bool>(fixups.length);
+		var n = fixups.length;
+		var sorted = true;
+		for (i in 1...n)
+			if (fixups[i - 1].at > fixups[i].at) {
+				sorted = false;
+				break;
+			}
+		if (!sorted) fixups.sort((x, y) -> x.at - y.at);
+		// tIdx[i]: how many fixups lie before fixup i's target (fixups are sorted by position)
+		var tIdx = new haxe.ds.Vector<Int>(n);
+		for (i in 0...n) {
+			var target = labels[fixups[i].label];
+			if (target < 0) throw "hxmc: unbound label";
+			tIdx[i] = before(fixups, target);
+		}
+		// shrink: a fixup is short when its displacement fits. Removing bytes only shortens
+		// distances, so short fixups stay short and the passes reach the same smallest set
+		// whatever their order. pre[k]: the bytes removed by fixups 0..k-1, exact for k <= i
+		// within a pass and from the last pass (no more than now: safe) for k > i
+		var short = new haxe.ds.Vector<Bool>(n);
+		var pre = new haxe.ds.Vector<Int>(n + 1);
+		for (k in 0...n + 1)
+			pre[k] = 0;
 		var changed = true;
-		var removedPrefix = new haxe.ds.Vector<Int>(fixups.length);
-		function computePrefix() {
-			var n = 0;
-			for (i in 0...fixups.length) {
-				removedPrefix[i] = n;
-				if (short[i]) n += fixups[i].cond < 0 ? 3 : 4;
-			}
-		}
-		// removed bytes strictly before position p (fixups are sorted by position)
-		function removed(p:Int):Int {
-			var lo = 0, hi = fixups.length;
-			while (lo < hi) {
-				var mid = (lo + hi) >> 1;
-				if (fixups[mid].at < p) lo = mid + 1 else hi = mid;
-			}
-			if (lo == 0) return 0;
-			var i = lo - 1;
-			return removedPrefix[i] + (short[i] ? (fixups[i].cond < 0 ? 3 : 4) : 0);
-		}
 		while (changed) {
 			changed = false;
-			computePrefix();
-			for (i in 0...fixups.length) {
-				if (short[i]) continue;
+			var acc = 0;
+			for (i in 0...n) {
+				pre[i] = acc;
 				var f = fixups[i];
-				var target = labels[f.label];
-				if (target < 0) throw "hxmc: unbound label";
-				var end = f.at + 4;
-				var newEnd = end - removed(end) - (f.cond < 0 ? 3 : 4);
-				var newTarget = target - removed(target);
-				var d = newTarget - newEnd;
-				if (d >= -128 && d <= 127) {
-					short[i] = true;
-					changed = true;
+				var size = f.cond < 0 ? 3 : 4;
+				if (!short[i]) {
+					var newEnd = f.at + 4 - acc - size;
+					var newTarget = labels[f.label] - pre[tIdx[i]];
+					var d = newTarget - newEnd;
+					if (d >= -128 && d <= 127) {
+						short[i] = true;
+						changed = true;
+					}
 				}
+				if (short[i]) acc += size;
 			}
+			pre[n] = acc;
 		}
-		computePrefix();
 		// rebuild the code from `start`
 		var old = b.b.sub(start, b.len - start);
 		var oldLen = b.len;
 		b.len = start;
 		var src = start;
-		for (i in 0...fixups.length) {
+		for (i in 0...n) {
 			var f = fixups[i];
 			var opStart = f.at - (f.cond < 0 ? 1 : 2);
 			b.bytes(old, src - start, opStart - src);
-			var target = labels[f.label];
-			var newTarget = target - removed(target);
+			var newTarget = labels[f.label] - pre[tIdx[i]];
 			if (short[i]) {
 				var newEnd = b.len + 2;
 				b.u8(f.cond < 0 ? 0xeb : 0x70 + f.cond);
@@ -778,7 +779,8 @@ class Asm {
 			src = f.at + 4;
 		}
 		b.bytes(old, src - start, oldLen - src);
-		var map = (p:Int) -> p < start ? p : p - removed(p);
+		// removed bytes strictly before position p
+		var map = (p:Int) -> p < start ? p : p - pre[before(fixups, p)];
 		for (i in 0...labels.length)
 			if (labels[i] >= 0) labels[i] = map(labels[i]);
 		if (sec != null) {
@@ -791,6 +793,16 @@ class Asm {
 			r.at = map(r.at);
 		this.fixups = [];
 		return map;
+	}
+
+	// the number of fixups (sorted by position) before position p
+	static function before(fixups:Array<Fixup>, p:Int):Int {
+		var lo = 0, hi = fixups.length;
+		while (lo < hi) {
+			var mid = (lo + hi) >> 1;
+			if (fixups[mid].at < p) lo = mid + 1 else hi = mid;
+		}
+		return lo;
 	}
 }
 

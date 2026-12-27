@@ -141,6 +141,42 @@ extern class Mem {
 	static function setPtr(p:Ptr, off:Int, v:Ptr):Void;
 	static function setRef(p:Ptr, off:Int, v:Dynamic):Void;
 	static function setRefBarrier(o:Dynamic, off:Int, v:Dynamic):Void;
+	// Classed raw memory: loads and stores at p + off, as getI32... and
+	// setI32..., that the optimizer keeps apart from one another, so that a
+	// store of one class leaves loads of the others alone. The caller
+	// promises that memory reached through one class is reached through it
+	// alone, and an object field always at the same literal offset from the
+	// same p. The get* and set* above still read and write all of them.
+	//
+	// object fields (a JIT's objects, a runtime's records): of an 8-byte bucket
+	// of offsets, the literal off's (Opt.MFieldAt; with an off that is not a
+	// literal, any memory, as get* and set*)
+	static function fieldI32(p:Ptr, off:Int):Int;
+	static function fieldI64(p:Ptr, off:Int):I64;
+	static function fieldF64(p:Ptr, off:Int):Float;
+	static function fieldPtr(p:Ptr, off:Int):Ptr;
+	static function setFieldI32(p:Ptr, off:Int, v:Int):Void;
+	static function setFieldI64(p:Ptr, off:Int, v:I64):Void;
+	static function setFieldF64(p:Ptr, off:Int, v:Float):Void;
+	static function setFieldPtr(p:Ptr, off:Int, v:Ptr):Void;
+	// array elements (a remembered set, a table the code grows): Opt.MElem
+	static function elemI32(p:Ptr, off:Int):Int;
+	static function elemI64(p:Ptr, off:Int):I64;
+	static function elemPtr(p:Ptr, off:Int):Ptr;
+	static function setElemI32(p:Ptr, off:Int, v:Int):Void;
+	static function setElemI64(p:Ptr, off:Int, v:I64):Void;
+	static function setElemPtr(p:Ptr, off:Int, v:Ptr):Void;
+	static function elemI32At(p:Ptr, off:Int, i:Int):Int;
+	static function elemI64At(p:Ptr, off:Int, i:Int):I64;
+	static function setElemI32At(p:Ptr, off:Int, i:Int, v:Int):Void;
+	static function setElemI64At(p:Ptr, off:Int, i:Int, v:I64):Void;
+	// memory never written while the program may read it (tables built
+	// before, a JIT's shapes, strings): loads reused across every store and
+	// call (Opt.MConst)
+	static function constU8(p:Ptr, off:Int):Int;
+	static function constI32(p:Ptr, off:Int):Int;
+	static function constI64(p:Ptr, off:Int):I64;
+	static function constPtr(p:Ptr, off:Int):Ptr;
 	// indexed: at p + off + i * (element size)
 	static function getU8At(p:Ptr, off:Int, i:Int):Int;
 	static function getU16At(p:Ptr, off:Int, i:Int):Int;

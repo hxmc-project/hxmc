@@ -32,6 +32,7 @@ same for that function.
 | `@:hxmc.lib("name")` | the library: `lib<name>.so` (or a full name such as `libGL.so.1`), a DLL, a dylib; a wasm import module |
 | `@:hxmc.link("path")` | an object or archive linked with the program (also `-D hxmc.link=`) |
 | `@:hxmc.fast` | the call stays in the running state: no collection runs during it, so it may take addresses of GC objects. It must be short, must not block, and calls back only callbacks that never collect (`@:hxmc.unsafe`: [Callbacks](#callbacks)) |
+| `@:hxmc.fast(gc)` | the call stays in the running state, as a fast one, but its callbacks may collect: it is a GC point of its caller, and takes no GC objects ([Callbacks](#callbacks)); C functions only |
 | `@:hxmc.blocking` | the call runs in a safe region entered at the call site ([Blocking calls](#blocking-calls)); on a field it overrides its class' `@:hxmc.fast`; on a Haxe function it is `@:hxmc.kernel` too |
 | `@:hxmc.kernel` | a kernel: a Haxe function that never touches the GC heap, memory-safe unless also `@:hxmc.unsafe`, checked, whose calls enter no safe region ([Kernels](#kernels)) |
 | `@:hxmc.varargs(n)` | a variadic function with `n` fixed arguments |
@@ -51,7 +52,8 @@ Types (`hxmc.unsafe`): `Int8` .. `Int64`, `UInt8` .. `UInt64`, `Float32`,
 `void *`), `CString`, `Slice<T>`, and `@:hxmc.struct` classes.
 
 A call that is not `@:hxmc.fast` enters a safe region, so other threads may
-collect meanwhile. Pass it native memory, not GC objects.
+collect meanwhile. Pass it native memory, not GC objects (so too a
+`@:hxmc.fast(gc)` call).
 
 ### C variables
 
@@ -903,6 +905,20 @@ caller holds references a collection would not update. An `@:hxmc.unsafe`
 callback may run on any thread, including threads the runtime does not know.
 A callback whose address no live code takes is left out with what only it
 calls ([Reachability](hxmc.md#reachability)).
+
+A C function that calls back often, and whose callbacks collect, is declared
+`@:hxmc.fast(gc)`: its call stays in the running state, as a fast one's (no
+safe region to enter and leave, each a handshake with the collector), but
+it is a GC point of its caller, whose references are in their shadow-stack
+slots across it, and it marks the thread (`Threads.reentryMark`; such
+calls nest). Its callbacks then run as they are, without a region to leave: the
+wrapper takes the mark off for the callback's own C calls and puts it back
+on return. The function must not block outside its callbacks (other
+threads wait for it to reach a GC point before they collect), and takes no
+GC objects: a collection in a callback may move them. A code generator's
+entry into the code it made, whose helpers allocate, is one.
+`FastGcCallbacks` checks it through minor and major collections in nested
+callbacks.
 
 ### Unsafe code
 

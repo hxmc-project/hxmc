@@ -35,8 +35,10 @@ enum abstract RelKind(Int) to Int {
 	var RA64Ldst128Lo12;
 	var RA64TlsLeHi12; // add xd, xn, #:tprel_hi12:S
 	var RA64TlsLeLo12Nc; // add xd, xd, #:tprel_lo12_nc:S
+	var RA64TlsLeU12L; // ldr/str [xn, #:tprel:S] (single scaled 12-bit offset, up to 32 KB)
 	var RA64GotPage21;
 	var RA64GotLo12;
+	var RA64MovwG0; // movz: unsigned 16-bit S + A (checked 0..65535)
 	var RA64MovwG0Nc; // movz/movk: bits 0-15 of S + A
 	var RA64MovwG1Nc; // bits 16-31
 	var RA64Prel32;
@@ -48,6 +50,7 @@ enum abstract RelKind(Int) to Int {
 	var RA64SecRelHi12; // add xd, xn, #off >> 12, lsl 12
 	var RA64SecRelLo12A; // add xd, xn, #off & 0xfff
 	var RA64SecRelLo12L; // ldr/str [xn, #off & 0xfff] (scaled by the access size)
+	var RA64SecRelU12L; // ldr/str [xn, #off] (single scaled 12-bit offset, up to 32 KB)
 	// COFF
 	var RSecRel32; // the offset of S + A in its output section (TLS variables in .tls)
 	var RImgRel32; // S + A - the image base (an RVA)

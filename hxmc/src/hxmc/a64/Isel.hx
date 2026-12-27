@@ -194,11 +194,38 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
 	static inline function addImm(v:Int):Bool
 		return v >= -4095 && v <= 4095;
 
-	// constants and addresses are materialized where they are used
+	// constants, addresses, SExt used only as indexed load/store offsets, and
+	// same-block single-use 64-bit Add used only as a load/store base are folded
 	override function prepare() {
+		var sextOk = new Vector<Bool>(m.vals.length);
+		var addOk = new Vector<Bool>(m.vals.length);
 		for (b in m.blocks)
-			for (i in b.ins)
+			for (i in b.ins) {
 				if (i.op == Const || i.op == SymAddr || i.op == StackAddr) folded[i.id] = true;
+				else if (i.op == SExt && useCount[i.id] > 0 && !zeroExtended(i.a, true)) sextOk[i.id] = true;
+				else if (i.op == Add && i.ty == I64 && useCount[i.id] == 1) addOk[i.id] = true;
+			}
+		for (b in m.blocks)
+			for (i in b.ins) {
+				if (i.a >= 0) {
+					sextOk[i.a] = false;
+					if (!((i.op == Load || i.op == Store) && i.b < 0 && i.imm == 0 && m.vals[i.a].block == b)) addOk[i.a] = false;
+				}
+				if (i.b >= 0) {
+					if (!((i.op == Load || i.op == Store) && i.imm == 0 && (i.imm2 == i.size || i.imm2 == 1))) sextOk[i.b] = false;
+					addOk[i.b] = false;
+				}
+				if (i.c >= 0) {
+					sextOk[i.c] = false;
+					addOk[i.c] = false;
+				}
+				for (x in i.args) {
+					sextOk[x] = false;
+					addOk[x] = false;
+				}
+			}
+		for (v in 0...sextOk.length)
+			if (sextOk[v] || addOk[v]) folded[v] = true;
 	}
 
 	override function materialize(i:MIns, r:Int) {
@@ -244,15 +271,35 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
 			x.slot = bi.imm;
 			return;
 		}
-		var b = use(base);
-		if (index >= 0) {
-			var ix = use(index);
-			// [b + ix << log2(size)] or [b + ix] encode directly
-			if (disp == 0 && (scale == size || scale == 1)) {
-				x.base = b;
-				x.index = ix;
+		if (folded[base] && bi.op == Add && index < 0 && disp == 0) {
+			var imm = immOf(bi.b);
+			if (imm != null) {
+				memOf(x, bi.a, -1, 1, imm, size);
 				return;
 			}
+			x.base = use(bi.a);
+			x.index = use(bi.b);
+			x.scale = 1;
+			x.imm2 = 3; // lsl
+			return;
+		}
+		var b = use(base);
+		if (index >= 0) {
+			var ii = m.vals[index];
+			// [b + ix << log2(size)] or [b + ix] (or with sxtw for a 32-bit index) encode directly
+			if (disp == 0 && (scale == size || scale == 1)) {
+				if (ii.op == SExt && folded[index]) {
+					x.base = b;
+					x.index = use(ii.a);
+					x.imm2 = 6; // sxtw
+					return;
+				}
+				x.base = b;
+				x.index = use(index);
+				x.imm2 = 3; // lsl
+				return;
+			}
+			var ix = use(index);
 			var t = f.newReg(false);
 			var a = new LIns(ADDSH);
 			push(a);
@@ -360,6 +407,7 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
 				x.s2 = tlsBase;
 			case Copy:
 				mov(reg(i.id), use(i.a));
+			case Add if (folded[i.id]):
 			case Add | Sub | And | Or | Xor:
 				var size = sz(i.ty);
 				var imm = immOf(i.b);
@@ -509,14 +557,17 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
 				x.s2 = useZ(i.c);
 				x.cond = cc;
 				x.size = sz(i.ty);
+			case SExt if (folded[i.id]):
 			case SExt | ZExt if (zeroExtended(i.a, i.op == SExt)):
 				mov(reg(i.id), use(i.a), 8);
 			case SExt:
 				var x = emit(SXTW);
 				x.d = reg(i.id);
 				x.s1 = use(i.a);
-			case ZExt | Trunc:
+			case ZExt:
 				mov(reg(i.id), use(i.a), 4);
+			case Trunc:
+				mov(reg(i.id), use(i.a), 8);
 			case I2F:
 				var x = emit(SCVTF);
 				x.d = reg(i.id);
@@ -562,11 +613,23 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
 				var cv = m.vals[i.a];
 				var lt:LBlock, le:LBlock;
 				if (folded[cv.id] && cv.op == Cmp) {
-					var cc = compare(cv.imm, cv.a, cv.b);
-					lt = edgeTarget(b, t);
-					le = edgeTarget(b, e);
-					// unordered compares: FNe is true, the others false, as NE/MI/LS/GT/GE/EQ give
-					bcond(cc, lt);
+					var cmpTy = m.vals[cv.a].ty;
+					if ((cv.imm == CEq || cv.imm == CNe) && cmpTy != F64 && (immOf(cv.b) == 0 || immOf(cv.a) == 0)) {
+						var r = use(immOf(cv.b) == 0 ? cv.a : cv.b);
+						lt = edgeTarget(b, t);
+						le = edgeTarget(b, e);
+						var x = emit(CBZ);
+						x.s1 = r;
+						x.flag = cv.imm == CNe;
+						x.size = sz(cmpTy);
+						x.target = lt;
+					} else {
+						var cc = compare(cv.imm, cv.a, cv.b);
+						lt = edgeTarget(b, t);
+						le = edgeTarget(b, e);
+						// unordered compares: FNe is true, the others false, as NE/MI/LS/GT/GE/EQ give
+						bcond(cc, lt);
+					}
 				} else {
 					var r = use(i.a);
 					lt = edgeTarget(b, t);

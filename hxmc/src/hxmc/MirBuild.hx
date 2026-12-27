@@ -1693,6 +1693,11 @@ class MirBuild extends MirWriter {
 			case _:
 		}
 		if (hxmc.ir.FnLower.isIntrinsic(name)) return intrinsic(name, args);
+		switch [name, args.length == 2 ? args[1] : null] {
+			case ["hx_is", EType(t)] if (hxmc.ir.FnLower.basicRange(t) != null):
+				return isBasic(ex(args[0]), t);
+			case _:
+		}
 		var xs = exs(args);
 		return switch name {
 			case "String_length": strLen(nullCheck(xs[0]));
@@ -1775,8 +1780,9 @@ class MirBuild extends MirWriter {
 	// upper bits undefined); a call not declared @:hxmc.fast runs in a safe
 	// region (one GC point: the references live across it are in their
 	// shadow-stack slots before rt_blocking_enter; rt_blocking_restore ends
-	// it unless it was nested in another). WebAssembly has one
-	// thread: no safe region.
+	// it unless it was nested in another). WebAssembly has one thread: no
+	// safe region. (One declared @:hxmc.fast(gc) stays in the running state,
+	// its thread marked by FnLower.inRegion.)
 	function cCall(name:String, sig:hxmc.ir.CInterop.CSig, xs:Vector<Int>, ret:Ty):Int {
 		var va = hxmc.ir.FnLower.C_VARIADIC.get(name);
 		// (@:hxmc.indirect: the function's address comes first)
@@ -2336,22 +2342,34 @@ class MirBuild extends MirWriter {
 				case _: throw new Unsupported("unknown intrinsic " + name);
 			}
 		}
-		inline function ld(ty:MTy, size:Int, signed:Bool):Int {
+		inline function ld(ty:MTy, size:Int, signed:Bool, cls:Int = -1):Int {
 			var p = ex(args[0]);
 			var m = memAt(args[1]);
-			return loadM(rawCls(), ty, size, p, m.disp, signed, m.index, 1);
+			return loadM(cls < 0 ? rawCls() : cls, ty, size, p, m.disp, signed, m.index, 1);
 		}
-		inline function st(size:Int, v:Int, p:Int, m:{disp:Int, index:Int}):Int {
-			storeM(rawCls(), size, p, m.disp, v, m.index, 1);
+		inline function st(size:Int, v:Int, p:Int, m:{disp:Int, index:Int}, cls:Int = -1):Int {
+			storeM(cls < 0 ? rawCls() : cls, size, p, m.disp, v, m.index, 1);
 			return iconst(0);
 		}
-		inline function ldAt(ty:MTy, size:Int):Int {
-			var m = memAtIndexed(ex(args[0]), args[1], args[2], size);
-			return loadM(rawCls(), ty, size, m.base, m.disp, false, m.index, size);
+		// (an object field: its offset's bucket, Opt.MFieldAt, where the
+		// offset is a literal, else any memory; an array element: Opt.MElem)
+		inline function fieldCls():Int
+			return switch args[1] {
+				case EInt(v): Opt.MFieldAt + ((v >> 3) & 7);
+				case _: Opt.MOther;
+			};
+		inline function stCls(size:Int, cls:Int):Int {
+			var p = ex(args[0]);
+			var m = memAt(args[1]);
+			return st(size, ex(args[2]), p, m, cls);
 		}
-		inline function stAt(size:Int):Int {
+		inline function ldAt(ty:MTy, size:Int, cls:Int = -1):Int {
 			var m = memAtIndexed(ex(args[0]), args[1], args[2], size);
-			storeM(rawCls(), size, m.base, m.disp, ex(args[3]), m.index, size);
+			return loadM(cls < 0 ? rawCls() : cls, ty, size, m.base, m.disp, false, m.index, size);
+		}
+		inline function stAt(size:Int, cls:Int = -1):Int {
+			var m = memAtIndexed(ex(args[0]), args[1], args[2], size);
+			storeM(cls < 0 ? rawCls() : cls, size, m.base, m.disp, ex(args[3]), m.index, size);
 			return iconst(0);
 		}
 		return switch short {
@@ -2402,6 +2420,22 @@ class MirBuild extends MirWriter {
 			case "getI64" | "getPtr" | "getRef": ld(I64, 8, false);
 			case "getF64": ld(F64, 8, false);
 			case "getF32": special("f32_to_f64", vector(ld(I32, 4, false)), F64);
+			case "fieldI32": ld(I32, 4, false, fieldCls());
+			case "fieldI64" | "fieldPtr": ld(I64, 8, false, fieldCls());
+			case "fieldF64": ld(F64, 8, false, fieldCls());
+			case "setFieldI32": stCls(4, fieldCls());
+			case "setFieldI64" | "setFieldPtr" | "setFieldF64": stCls(8, fieldCls());
+			case "elemI32": ld(I32, 4, false, Opt.MElem);
+			case "elemI64" | "elemPtr": ld(I64, 8, false, Opt.MElem);
+			case "setElemI32": stCls(4, Opt.MElem);
+			case "setElemI64" | "setElemPtr": stCls(8, Opt.MElem);
+			case "elemI32At": ldAt(I32, 4, Opt.MElem);
+			case "elemI64At": ldAt(I64, 8, Opt.MElem);
+			case "setElemI32At": stAt(4, Opt.MElem);
+			case "setElemI64At": stAt(8, Opt.MElem);
+			case "constU8": ld(I32, 1, false, Opt.MConst);
+			case "constI32": ld(I32, 4, false, Opt.MConst);
+			case "constI64" | "constPtr": ld(I64, 8, false, Opt.MConst);
 			case "setI8" | "setI16" | "setI32" | "setI64" | "setPtr" | "setRef" | "setF64":
 				var p = ex(args[0]);
 				var m = memAt(args[1]);
@@ -2484,6 +2518,43 @@ class MirBuild extends MirWriter {
 	// a string's type index: Abi.T_STRING1 if it has a byte per unit (hxmc.rt.Types)
 	function strType(s:Int):Int
 		return loadM(Opt.MConst, I32, 2, s, Abi.HDR_TINDEX);
+
+	// hx_is(v, t) of a basic type (FnLower.basicRange: Std.isOfType,
+	// Std.downcast, cast, a catch's test) inline: null is none, else the type
+	// index compared as Dyn.isOf compares it; an Int's test of a Float's box
+	// (a whole value within Int's range is an Int), on a cold path
+	function isBasic(v:Int, t:TypeRef):Int {
+		var range = hxmc.ir.FnLower.basicRange(t);
+		var r = newVar(I32);
+		writeVar(r, cur, iconst(0));
+		var nn = newBlock(), join = newBlock();
+		br(cmp(CNe, v, lconst(0, 0)), nn, join);
+		seal(nn);
+		cur = nn;
+		if (hxmc.ir.Lower.verifyTags) verifyAddr(v);
+		var ti = loadM(Opt.MConst, I32, 2, v, Abi.HDR_TINDEX);
+		var lo = range[0], n = range[1] - range[0];
+		writeVar(r, cur, n == 0 ? cmp(CEq, ti, iconst(lo)) : cmp(CULe, op2(Sub, I32, ti, iconst(lo)), iconst(n)));
+		if (t.match(TRBuiltin("Int"))) {
+			var slow = newBlock();
+			slow.cold = true;
+			br(cmp(CEq, ti, iconst(Abi.T_BOXFLOAT)), slow, join);
+			seal(slow);
+			cur = slow;
+			// (in range, the truncation converted back: NaN, the infinities
+			// and fractions are not; -0 is)
+			var f = loadM(Opt.MConst, F64, 8, v, 0);
+			var conv = newBlock();
+			br(cmp(FLt, op1(FAbs, F64, f), fconst(2147483648.0)), conv, join);
+			seal(conv);
+			cur = conv;
+			writeVar(r, cur, cmp(FEq, op1(I2F, F64, op1(F2I, I64, f)), f));
+		}
+		jmp(join);
+		seal(join);
+		cur = join;
+		return readVar(r, cur);
+	}
 
 	// the type of NativeArray storage of element kind k (hxmc.rt.Types.naType)
 	public static function naType(k:Int):Int
