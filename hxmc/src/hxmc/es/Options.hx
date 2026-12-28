@@ -23,7 +23,7 @@ import core.Define;
 			return null;
 		}
 		var ts = StringTools.endsWith(file, ".ts");
-		var bundledOnly = ["js.minify", "js.minify.fields", "js.minify.fields_report", "js.chunk.hash_length", "js.chunk.base", "js.dts"];
+		var bundledOnly = ["js.minify", "js.minify.fields", "js.minify.fields_report", "js.minify.fields.except", "js.chunk.hash_length", "js.chunk.base", "js.dts"];
 		var mode = value("js.mode");
 		if (mode == "" && !ts) return null;
 		if (mode != "bundled") for (k in bundledOnly) if (has(k)) reject(k + ": only with -D js.mode=bundled");
@@ -32,9 +32,10 @@ import core.Define;
 				if (ts) reject("js.mode=bundled: an output named .ts is TypeScript, which is modules only");
 				var fields = !has("js.minify.fields") ? null : {
 					debug: value("js.minify.fields") == "debug",
-					report: has("js.minify.fields_report") ? {names: value("js.minify.fields_report") == "names"} : null
+					report: has("js.minify.fields_report") ? {names: value("js.minify.fields_report") == "names"} : null,
+					except: [for (n in value("js.minify.fields.except").split(",")) if (StringTools.trim(n) != "") StringTools.trim(n)]
 				};
-				if (fields == null && has("js.minify.fields_report")) reject("js.minify.fields_report: only with -D js.minify.fields");
+				if (fields == null) for (k in ["js.minify.fields_report", "js.minify.fields.except"]) if (has(k)) reject(k + ": only with -D js.minify.fields");
 				var hash = has("js.chunk.hash_length") ? Std.parseInt(value("js.chunk.hash_length")) : 8;
 				if (hash == null || hash < 1) reject("js.chunk.hash_length: a number of characters, not " + value("js.chunk.hash_length"));
 				Bundled({
@@ -88,7 +89,8 @@ enum Layout {
 
 typedef Bundling = {
 	minify:Minify,
-	fieldNames:Null<{debug:Bool, report:Null<{names:Bool}>}>,
+	// except: names kept as they are (-D js.minify.fields.except)
+	fieldNames:Null<{debug:Bool, report:Null<{names:Bool}>, except:Array<String>}>,
 	hashLength:Int,
 	chunkBase:Null<String>,
 	dts:Bool,

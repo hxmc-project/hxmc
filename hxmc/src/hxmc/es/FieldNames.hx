@@ -34,7 +34,12 @@ class FieldNames implements FieldSink {
 	];
 
 	public final rename = new StringMap<String>();
+	// every name kept anywhere, with the first reason (the report), and where: everywhere, in the structures' namespace
+	// (the global one), or in a class family's
 	public final kept = new StringMap<String>();
+	final keptAll = new StringMap<Bool>();
+	final keptStruct = new StringMap<Bool>();
+	final keptIn:Array<StringMap<Bool>> = [];
 
 	final com:Gctx;
 	final debug:Bool;
@@ -58,13 +63,14 @@ class FieldNames implements FieldSink {
 	// reflection call sites, for the report
 	final hits = new StringMap<Bool>();
 
-	// runtime: the source of js.Hx
-	public function new(com:Gctx, runtime:String, debug:Bool) {
+	// runtime: js.Hx, and the classes a compiler built on the generator adds to it; except: names the build keeps
+	public function new(com:Gctx, runtime:Array<TClass>, debug:Bool, except:Array<String>) {
 		this.debug = debug;
 		this.com = com;
 		families();
 		for (k in KEEP) keep(k, "JavaScript reads it");
-		words(runtime, "the runtime's code");
+		for (k in except) keep(k, "-D js.minify.fields.except");
+		for (c in runtime) runtimeNames(c);
 		for (f in com.includeFiles) words(sys.io.File.getContent(f.file), "an included file");
 		for (t in com.types) switch t {
 			case TClassDecl(c):
@@ -94,13 +100,15 @@ class FieldNames implements FieldSink {
 				for (st in [false, true]) for (f in (st ? c.clStatics : c.clFields)) {
 					countIn(st ? staticNs(c) : instanceNs(c), f.cfName);
 					if (Meta.has(Meta.Native, f.cfMeta)) keep(f.cfName, "@:native");
+					// what code reaches in ways the compiler cannot see, such as React calling componentDidMount
+					if (Meta.has(Meta.Keep, f.cfMeta)) keepIn(st ? staticNs(c) : instanceNs(c), f.cfName, "@:keep");
 				}
 				meta(t);
 				if (Meta.has(Meta.Expose, c.clMeta)) {
 					why = "@:expose";
 					shareExposed(c);
 				}
-				for (f in c.clStatics) if (Meta.has(Meta.Expose, f.cfMeta)) keep(f.cfName, "@:expose");
+				for (f in c.clStatics) if (Meta.has(Meta.Expose, f.cfMeta)) keepIn(staticNs(c), f.cfName, "@:expose");
 				if (Meta.has(SHARED, c.clMeta)) {
 					why = "@:shared";
 					shareClass(c);
@@ -130,8 +138,8 @@ class FieldNames implements FieldSink {
 	}
 
 	// Called after lowering. Gives short names, the most used getting the shortest.
-	public function finish() {
-		for (k in strings.keys()) if (hxmc.es.Es.validIdent(k)) keep(k, "a string constant");
+	// classesByName: whether code finds classes by name (`Type.resolveClass`), so that any class may be read by reflection
+	public function finish(classesByName:Bool) {
 		// repeat until generic code lets nothing new escape
 		why = "given to generic code that lets it out";
 		var n = -1;
@@ -140,10 +148,21 @@ class FieldNames implements FieldSink {
 			for (c in calls) callOf(c);
 			for (t in instanceTypes) instancesOf(t);
 		}
+		// A string may become a field name for reflection (`Reflect.field(o, name)`) on a value whose type is lost: a
+		// structure, or an instance or class that went into Dynamic; any class, if code finds classes by name. Enum
+		// constructors are found by `$hx.constructs`, which holds their names.
+		for (k in strings.keys()) if (hxmc.es.Es.validIdent(k)) {
+			if (classesByName) keep(k, "a string constant") else {
+				keepStruct(k, "a string constant");
+				for (ns in dynamicNs.keys()) keepIn(ns, k, "a string constant");
+			}
+		}
+		// a family's kept name that its family shares with structures is kept in the global namespace too
+		for (ns in 0...nsUses.length) if (!nsEnum[ns]) for (k in keptIn[ns].keys()) if (accessed.exists(k) || globalNames(ns).exists(k)) keptStruct.set(k, true);
 		// split each namespace's names into its own and the global ones
 		var locals = [for (_ in nsUses) new Array<String>()];
 		for (ns in 0...nsUses.length) for (k => c in nsUses[ns]) if (local(ns, k)) locals[ns].push(k) else uses.set(k, (uses.exists(k) ? uses.get(k) : 0) + c);
-		var names = [for (k in uses.keys()) if (!kept.exists(k) && hxmc.es.Es.validIdent(k)) k];
+		var names = [for (k in uses.keys()) if (!keptAll.exists(k) && !keptStruct.exists(k) && hxmc.es.Es.validIdent(k)) k];
 		inline function byUse(m:StringMap<Int>) return (a:String, b:String) -> {
 			var d = m.get(b) - m.get(a);
 			d != 0 ? d : Reflect.compare(a, b);
@@ -203,11 +222,32 @@ class FieldNames implements FieldSink {
 
 	inline function count(n:String) uses.set(n, (uses.exists(n) ? uses.get(n) : 0) + 1);
 
-	function keep(n:String, reason:String) if (!kept.exists(n)) kept.set(n, reason);
+	// families whose instances, or classes, went into Dynamic as data: a string constant may name their fields
+	final dynamicNs = new Map<Int, Bool>();
+	inline function markDynamic(ns:Int) if (ns >= 0) dynamicNs.set(ns, true);
+
+	// a name that may be read off any object: untyped code, Dynamic, the runtime
+	function keep(n:String, reason:String) {
+		if (!kept.exists(n)) kept.set(n, reason);
+		keptAll.set(n, true);
+	}
+
+	// a structure's field, or an extern's: kept in the global namespace, where structures' and externs' names live
+	function keepStruct(n:String, reason:String) {
+		if (!kept.exists(n)) kept.set(n, reason);
+		keptStruct.set(n, true);
+	}
+
+	// a field of a class that is shared or reflected: kept in its family's namespace only
+	function keepIn(ns:Int, n:String, reason:String) {
+		if (ns < 0) return keepStruct(n, reason);
+		if (!kept.exists(n)) kept.set(n, reason);
+		keptIn[ns].set(n, true);
+	}
 
 	function keepField(f:TClassField) {
-		keep(f.cfName, why);
-		for (o in f.cfOverloads) keep(o.cfName, why);
+		keepStruct(f.cfName, why);
+		for (o in f.cfOverloads) keepStruct(o.cfName, why);
 	}
 
 	static function identifiers(js:String, into:StringMap<Bool>) {
@@ -230,6 +270,30 @@ class FieldNames implements FieldSink {
 		var w = new StringMap<Bool>();
 		identifiers(code, w);
 		for (k in w.keys()) keep(k, reason);
+	}
+
+	// The runtime is printed without renaming (Generator.runtimeField), so the names its code reads, writes and builds
+	// objects with are kept. Its own fields are `$hx`'s keys, which are not renamed.
+	function runtimeNames(c:TClass) {
+		function walk(e:TExpr) {
+			switch e.eexpr {
+				case TField(_, FStatic(o, _)) if (o == c):
+				case TField(_, fa):
+					keep(core.TFunctions.fieldName(fa), "the runtime's code");
+				case TObjectDecl(fields):
+					for (f in fields) keep(f.key.name, "the runtime's code");
+				case TCall({eexpr: TField(_, FStatic({clPath: {pack: ["js"], name: "Syntax"}}, {cfName: "code" | "plainCode"}))}, el) if (el.length > 0):
+					switch el[0].eexpr {
+						case TConst(TString(code)): words(code, "the runtime's code");
+						case _:
+					}
+				case TIdent(n):
+					keep(n, "the runtime's code");
+				case _:
+			}
+			Texpr.iter(walk, e);
+		}
+		for (f in c.clStatics) if (f.cfExpr != null) walk(f.cfExpr);
 	}
 
 	// rtti's `__meta__` (Texpr.buildMetadata) is read by name at runtime
@@ -316,6 +380,7 @@ class FieldNames implements FieldSink {
 		nsStatic.push(st);
 		nsEnum.push(en);
 		nsRename.push(new StringMap());
+		keptIn.push(new StringMap());
 		return nsUses.length - 1;
 	}
 
@@ -378,6 +443,7 @@ class FieldNames implements FieldSink {
 	// a field's printed name in namespace ns (-1: global)
 	public function lookup(name:String, ns:Int):String {
 		if (ns >= 0) {
+			if (keptIn[ns].exists(name)) return name;
 			var s = nsRename[ns].get(name);
 			if (s != null) return s;
 		}
@@ -400,17 +466,22 @@ class FieldNames implements FieldSink {
 
 	// whether name belongs to namespace ns alone: it is not kept, and no field with it is unified with a structure
 	function local(ns:Int, name:String):Bool {
-		if (nsEnum[ns]) return !kept.exists(name) && hxmc.es.Es.validIdent(name);
+		if (nsEnum[ns]) return !keptAll.exists(name) && !keptIn[ns].exists(name) && hxmc.es.Es.validIdent(name);
 		// the typer does not unify `(untyped x).name`, so any structure-style read makes the name global
 		if (accessed.exists(name)) return false;
-		if (kept.exists(name) || !hxmc.es.Es.validIdent(name)) return false;
+		if (keptAll.exists(name) || keptIn[ns].exists(name) || !hxmc.es.Es.validIdent(name)) return false;
+		return !globalNames(ns).exists(name);
+	}
+
+	// the names of a family's fields that live in the global namespace: an extern's, or unified with a structure
+	function globalNames(ns:Int):StringMap<Bool> {
 		var g = nsGlobal[ns];
 		if (g == null) {
 			nsGlobal[ns] = g = new StringMap();
 			for (c in nsClasses[ns]) for (f in (nsStatic[ns] ? c.clStatics : c.clFields))
 				if (hasClassFlag(c, CExtern) || hasClassFieldFlag(f, CfStructurallyUsed)) g.set(f.cfName, true);
 		}
-		return !g.exists(name);
+		return g;
 	}
 
 	final nsGlobal:Array<Null<StringMap<Bool>>> = [];
@@ -475,17 +546,21 @@ class FieldNames implements FieldSink {
 						escapes++;
 					}
 				}
-			} else if (full) shareClass(c);
+			} else if (full) shareClass(c) else if (!hasClassFlag(c, CExtern)) markDynamic(instanceNs(c));
 		case TAnon(a):
 			if (first(sharedAnons, a)) {
-				switch a.aStatus {
-					// a class used as a value: reflection may read its statics and instance fields
-					case ClassStatics(c) if (full): shareClass(c);
-					case _:
+				// A class used as a value. Reflection may read its statics and instance fields; the outside (React's
+				// `createElement(View, ...)`) constructs it and reads only the statics it knows by name, which code marks
+				// @:keep.
+				var statics = switch a.aStatus {
+					case ClassStatics(c):
+						if (full) shareClass(c) else markDynamic(staticNs(c));
+						!full;
+					case _: false;
 				}
-				for (f in a.aFields) {
+				for (f in a.aFields) if (!statics || Meta.has(Meta.Keep, f.cfMeta)) {
 					count(f.cfName);
-					keep(f.cfName, why);
+					keepStruct(f.cfName, why);
 					share(f.cfType);
 				}
 			}
@@ -523,20 +598,20 @@ class FieldNames implements FieldSink {
 	function shareFields(c:TClass) {
 		if (hasClassFlag(c, CExtern)) return;
 		for (f in c.clFields) {
-			keep(f.cfName, why);
+			keepIn(instanceNs(c), f.cfName, why);
 			if (!f.cfKind.match(Method(_))) {
 				bound++;
 				share(f.cfType);
 				bound--;
 			}
 		}
-		for (f in c.clStatics) keep(f.cfName, why);
+		for (f in c.clStatics) keepIn(staticNs(c), f.cfName, why);
 	}
 
 	// an @:expose'd class: its public API and the types crossing it
 	function shareExposed(c:TClass) {
-		for (l in [c.clFields, c.clStatics]) for (f in l) if (hasClassFieldFlag(f, CfPublic)) {
-			keep(f.cfName, why);
+		for (st in [false, true]) for (f in (st ? c.clStatics : c.clFields)) if (hasClassFieldFlag(f, CfPublic)) {
+			keepIn(st ? staticNs(c) : instanceNs(c), f.cfName, why);
 			shareData(f.cfType);
 		}
 		if (c.clConstructor != null) shareData(c.clConstructor.cfType);
@@ -598,7 +673,7 @@ class FieldNames implements FieldSink {
 					case [_, TAnon(b)]:
 						for (g in b.aFields) {
 							s.onCount(g.cfName);
-							s.onKeep(g.cfName, "an unchecked cast's structure");
+							s.onKeepStruct(g.cfName, "an unchecked cast's structure");
 						}
 					case _:
 				}
@@ -608,9 +683,9 @@ class FieldNames implements FieldSink {
 				s.onKeep(n, "read off Dynamic");
 			// even if the extern is not among the program's types
 			case TField(_, FInstance(c, _, f) | FStatic(c, f)) if (isExtern(c, f)):
-				s.onKeep(f.cfName, "an extern's field");
+				s.onKeepStruct(f.cfName, "an extern's field");
 			case TField(_, FClosure(c, f)) if (c != null && hasClassFlag(c.cls, CExtern)):
-				s.onKeep(f.cfName, "an extern's field");
+				s.onKeepStruct(f.cfName, "an extern's field");
 			case TField(_, FInstance(c, _, f)):
 				s.onCountIn(NInstance(c), f.cfName);
 			case TField(_, FStatic(c, f)):
@@ -625,6 +700,9 @@ class FieldNames implements FieldSink {
 					case TFun(sig) if (i < sig.args.length): s.onCountIn(NCtorParam(ef), sig.args[i].name);
 					case _:
 				}
+			// read off untyped code, `(untyped console).log`: the typer makes the identifier a structure
+			case TField(x, FAnon(f)) if (untypedRoot(x)):
+				s.onKeep(f.cfName, "untyped code");
 			case TField(_, FAnon(f)):
 				s.onAccessed(f.cfName);
 				s.onCount(f.cfName);
@@ -664,6 +742,8 @@ class FieldNames implements FieldSink {
 	public function onHit(k:String) hits.set(k, true);
 
 	public function onKeep(n:String, why:String) keep(n, why);
+
+	public function onKeepStruct(n:String, why:String) keepStruct(n, why);
 
 	public function onDeclared(t:T, el:haxe.ds.Vector<TExpr>, why:String) {
 		this.why = why;
@@ -749,7 +829,7 @@ class FieldNames implements FieldSink {
 				}
 				for (f in a.aFields) {
 					count(f.cfName);
-					keep(f.cfName, why);
+					keepStruct(f.cfName, why);
 				}
 			}
 		case TInst(c, _):
@@ -768,8 +848,8 @@ class FieldNames implements FieldSink {
 		var up:Null<ClassAndParams> = {cls: c, params: null};
 		while (up != null) {
 			if (!hasClassFlag(up.cls, CExtern)) {
-				for (f in up.cls.clFields) keep(f.cfName, why);
-				for (f in up.cls.clStatics) keep(f.cfName, why);
+				for (f in up.cls.clFields) keepIn(instanceNs(up.cls), f.cfName, why);
+				for (f in up.cls.clStatics) keepIn(staticNs(up.cls), f.cfName, why);
 			}
 			up = up.cls.clSuper;
 		}
@@ -933,6 +1013,12 @@ class FieldNames implements FieldSink {
 		}
 	}
 
+	static function untypedRoot(e:TExpr):Bool return switch e.eexpr {
+		case TIdent(_): true;
+		case TParenthesis(x) | TMeta(_, x) | TCast(x, _) | TField(x, FAnon(_) | FDynamic(_)) | TArray(x, _) | TCall(x, _): untypedRoot(x);
+		case _: false;
+	}
+
 	static function constants(el:haxe.ds.Vector<TExpr>, s:FieldSink) {
 		for (a in el) switch Texpr.skip(a).eexpr {
 			case TConst(TString(str)): s.onKeep(str, "named by reflection");
@@ -1076,6 +1162,7 @@ interface FieldSink {
 	function onOwnValue(e:TExpr, why:String):Void;
 	function onHit(k:String):Void;
 	function onKeep(n:String, why:String):Void;
+	function onKeepStruct(n:String, why:String):Void;
 	function onDeclared(t:T, el:haxe.ds.Vector<TExpr>, why:String):Void;
 	function onShareDeclared(actual:T, declared:T, why:String):Void;
 	function onCount(n:String):Void;
@@ -1094,6 +1181,7 @@ private enum Note {
 	OnOwnValue(e:TExpr, why:String);
 	OnHit(k:String);
 	OnKeep(n:String, why:String);
+	OnKeepStruct(n:String, why:String);
 	OnDeclared(t:T, el:haxe.ds.Vector<TExpr>, why:String);
 	OnShareDeclared(actual:T, declared:T, why:String);
 	OnCount(n:String);
@@ -1135,6 +1223,7 @@ class FieldLog implements FieldSink {
 		case OnOwnValue(e, why): into.onOwnValue(e, why);
 		case OnHit(k): into.onHit(k);
 		case OnKeep(n, why): into.onKeep(n, why);
+		case OnKeepStruct(n, why): into.onKeepStruct(n, why);
 		case OnDeclared(t, el, why): into.onDeclared(t, el, why);
 		case OnShareDeclared(a, d, why): into.onShareDeclared(a, d, why);
 		case OnCount(n): into.onCount(n);
@@ -1160,6 +1249,8 @@ class FieldLog implements FieldSink {
 	public function onHit(k:String) notes.push(OnHit(k));
 
 	public function onKeep(n:String, why:String) notes.push(OnKeep(n, why));
+
+	public function onKeepStruct(n:String, why:String) notes.push(OnKeepStruct(n, why));
 
 	public function onDeclared(t:T, el:haxe.ds.Vector<TExpr>, why:String) notes.push(OnDeclared(t, el, why));
 

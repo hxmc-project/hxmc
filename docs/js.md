@@ -38,6 +38,7 @@ is an error.
 | `js.minify.fields` | bundled | With `js.minify`: fields get short names too ([Field names](#field-names)). |
 | `js.minify.fields=debug` | bundled | Fields get readable new names (`x_`, or `x_<n>` in a class family), with or without `js.minify`. For finding a name that should have been kept. |
 | `js.minify.fields_report` | bundled | Prints which names were kept and why; `=names` lists each name. Needs `js.minify.fields`. |
+| `js.minify.fields.except=<a>,<b>` | bundled | Keeps these field names as they are, everywhere: for fields that code outside the program reads by name where the program cannot show it. Needs `js.minify.fields`. |
 | `js.chunk.base=<expr>` | bundled | Where split files load from, as a JavaScript expression. Default: the main file's address. |
 | `js.chunk.hash_length=<n>` | bundled | Hash characters in a split file's name. Default 8. |
 | `js.dts` | bundled | Writes `<output>.d.ts` for what `@:expose` exposes ([Declarations for a bundle](#declarations-for-a-bundle)). |
@@ -242,18 +243,34 @@ Reflection still sees Haxe paths.
 imported by code that reads fields by name. A structure field is renamed the
 same way everywhere, so values that unify still agree.
 
-A name is kept where something outside the program may read it: extern
-fields, fields read through `Dynamic`, string constants, words in untyped
-code, `@:native` names, the public API of `@:expose`d classes, and names
-JavaScript reads (`toString`, `then`).
+Names are kept only where a keep is needed. A class's fields are renamed
+within its *family* (the classes it is related to through `extends` and
+`implements`), so a kept class field does not stop another class's field of
+the same name from being renamed. Kept everywhere: fields read through
+`Dynamic`, words in untyped code, `@:native` names, names the runtime's code
+uses, and names JavaScript reads (`toString`, `then`). Kept for
+structures: extern fields, which the structures they unify with share. Kept in
+the family only: the public API of `@:expose`d classes, and `@:keep` fields,
+which code outside the program may call by name (React calls
+`componentDidMount`).
+
+A string constant may be a name that reflection reads off a value whose type
+is lost. It keeps the fields of that name of structures, and of classes whose
+instances or statics went into `Dynamic`. If the program finds classes by
+name (`Type.resolveClass`), it keeps that name everywhere. Enum constructors
+are found through their names in `$hx.constructs`, so strings do not keep
+them.
 
 A type is *shared*, and keeps all its field names, when its values cross into
 or out of `Dynamic`, are passed to or received from an extern (except where
 the extern's signature is a type parameter), or are read by name by
 reflection or serializers (`Reflect.fields`, `JSON.stringify`,
-`haxe.Serializer`, `haxe.Template`, ...). Mark a type `@:shared` for cases the
+`haxe.Serializer`, `haxe.Template`, ...). A class itself given to `Dynamic` or
+an extern (React's `createElement(View, props)`) is not shared, unless
+reflection reads it: the outside constructs it, and reads only the statics it
+knows by name, which code marks `@:keep`. Mark a type `@:shared` for cases the
 code cannot show, such as a value that goes into `Dynamic` and is read by name
-elsewhere. `js.minify.fields=debug` and `js.minify.fields_report` help find
+elsewhere, or name its fields with `-D js.minify.fields.except=<a>,<b>`. `js.minify.fields=debug` and `js.minify.fields_report` help find
 a name that should have been kept.
 
 ## Source maps

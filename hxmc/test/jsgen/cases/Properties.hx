@@ -9,6 +9,8 @@
 // output has: super.size = v;
 // output has: static get mode() {
 // output has: Settings.mode = "abc";
+// es6 output has: Object.defineProperty(OwnSettings, "mode",
+// es6 output has: OwnSettings.plain = 2;
 // output has: #total;
 // output has: return this.#total;
 // output has: static #hits = 0;
@@ -78,6 +80,13 @@ class Settings {
 		level = v.length;
 		return v;
 	}
+}
+
+// (A static named as a super class's static property is its own: defined, not assigned, which would run the super
+// class's setter. One only it has is assigned.)
+class OwnSettings extends Settings {
+	public static var mode = "owned";
+	public static var plain = 2;
 }
 
 // (@:isVar: the storage a #private field, which only the class's code reads)
@@ -154,6 +163,7 @@ class Properties {
 		trace(names([box, big, c]));
 		trace(labelOf(box));
 
+		trace(OwnSettings.mode, OwnSettings.plain, Settings.mode);
 		Settings.mode = "abc";
 		trace(Settings.mode);
 

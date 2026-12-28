@@ -125,6 +125,7 @@ abstract class Generator {
 			case Modules(Esm): new ModuleWriter(com, options);
 		}
 		c.enums = enums;
+		c.runtimeClasses = runtime;
 		c.runtimeClass = runtime.length > 0 ? runtime[0] : null;
 		c.runtime = new Runtime(c.runtimeClass);
 		for (r in runtime.slice(1)) c.runtime.add(r);
@@ -578,6 +579,8 @@ abstract class Generator {
 				props.reflected(t);
 			case URefer(path):
 				refs.set(path, true);
+			case UClassNamed(c, subclasses):
+				classNamed(c, subclasses);
 			case USplitDone(split, caller):
 				// the caller also imports the runtime and the @:jsRequire modules the split used
 				if (rtFiles.exists(split)) rtFiles.set(caller, true);
@@ -686,6 +689,25 @@ abstract class Generator {
 
 	public function refer(path:String):Void refs.set(path, true);
 
+	// The classes Type.getClassName asks their names, where the code says which (Lower's askedClass()): with `true`, any
+	// class extending it too. (Code asking a class not known there refers to js.Boot.__className: every class then.)
+	final namedClasses = new Map<TClass, Bool>();
+
+	public function classNamed(c:TClass, subclasses:Bool):Void
+		if (namedClasses.get(c) != true) namedClasses.set(c, subclasses);
+
+	// Whether c has its name written: every class's is if code asks a class it doesn't know its name.
+	function hasName(c:TClass):Bool {
+		if (names) return true;
+		if (namedClasses.exists(c)) return true;
+		var s = c.clSuper;
+		while (s != null) {
+			if (namedClasses.get(s.cls) == true) return true;
+			s = s.cls.clSuper;
+		}
+		return false;
+	}
+
 	var stdPaths:Array<String> = [];
 
 	public function stdExtern(c:TClass):Bool {
@@ -729,7 +751,7 @@ abstract class Generator {
 	function lowerAll() {
 		propsOn = options.properties != null;
 		switch options.layout {
-			case Bundled(b) if (fieldNames == null && b.fieldNames != null): fieldNames = new FieldNames(com, runtimeSource(), b.fieldNames.debug);
+			case Bundled(b) if (fieldNames == null && b.fieldNames != null): fieldNames = new FieldNames(com, runtimeClasses, b.fieldNames.debug, b.fieldNames.except);
 			case _:
 		}
 		var units:Array<Lowering> = [];
@@ -853,8 +875,21 @@ abstract class Generator {
 			tparams: c.clParams,
 			superArgs: c.clSuper == null ? null : c.clSuper.params.toArray(),
 			isAbstract: hasClassFlag(c, CAbstract),
-			interfaces: typed ? [for (i in c.clImplements) TInst(i.cls, i.params)] : null
+			interfaces: typed ? [for (i in c.clImplements) TInst(i.cls, i.params)] : null,
+			inheritedStatics: inheritedStatics(c)
 		};
+	}
+
+	// The names of c's statics that a super class (or its super class, and so on) has a static of too.
+	function inheritedStatics(c:TClass):Null<Array<String>> {
+		if (c.clSuper == null) return null;
+		var mine = [for (f in c.clStatics) f.cfName], out = [];
+		var s = c.clSuper;
+		while (s != null) {
+			for (f in s.cls.clStatics) if (mine.contains(f.cfName) && !out.contains(f.cfName)) out.push(f.cfName);
+			s = s.cls.clSuper;
+		}
+		return out.length == 0 ? null : out;
 	}
 
 	// ------------------------------------------------------------------ properties as JavaScript's (Properties)
@@ -867,6 +902,7 @@ abstract class Generator {
 	// Runtime field values are lowered like statics and printed like the output (minified with it), once each. Their
 	// lowerings are not replayed: what they name is in `$hx` or untyped.
 	var runtimeClass:Null<TClass> = null;
+	var runtimeClasses:Array<TClass> = [];
 	var runtime = new Runtime(null);
 	var enums = new EnumValues();
 	final runtimeCode = new Map<TClassField, String>();
@@ -876,7 +912,7 @@ abstract class Generator {
 		if (code != null) return code;
 		var l = new Lowering(this, 0, null).lower();
 		l.prepare(f.cfExpr);
-		// no field renaming: FieldNames keeps all names in the runtime's source
+		// no field renaming: FieldNames keeps the names the runtime's code reads and writes
 		var p = new Printer(tight);
 		p.ref = refEx;
 		p.es = options.es;
@@ -888,9 +924,6 @@ abstract class Generator {
 		runtimeCode.set(f, code);
 		return code;
 	}
-
-	function runtimeSource():String
-		return runtimeClass == null ? "" : sys.io.File.getContent(runtimeClass.clPos.pfile);
 
 	// an EnumValue class whose toString calls js.Boot.__string_rec, if the program has it; `boot` names js.Boot
 	function enumValueClass(boot:String):Null<String> {
@@ -1123,7 +1156,7 @@ abstract class Generator {
 	// `deferredStatics`. An `__init__` that cannot be a static block goes to `after`.
 	function classMembers(item:Item, c:TClass, after:Array<St>, deferredStatics:Array<St>):Array<Member> {
 		var head:Array<Member> = [];
-		if (names && !c.clKind.match(KAbstractImpl(_))) head.push(MField(KComputed(rt("name")), ex(EStr(item.path)), true, null));
+		if (hasName(c) && !c.clKind.match(KAbstractImpl(_))) head.push(MField(KComputed(rt("name")), ex(EStr(item.path)), true, null));
 		if (runtimeInterfaces && c.clImplements.length > 0)
 			// a getter, since an interface in an import cycle may not be defined yet
 			head.push(MMethod(KComputed(rt("interfaces")), {params: [], rest: false, arrow: false, body: [st(SReturn(ex(EArray([for (i in c.clImplements) type(TClassDecl(i.cls), c.clPos)]))))]}, true, MkGet));
@@ -1222,7 +1255,8 @@ abstract class Generator {
 				tparams: d.tparams,
 				superArgs: d.superArgs,
 				isAbstract: d.isAbstract,
-				interfaces: d.interfaces
+				interfaces: d.interfaces,
+				inheritedStatics: d.inheritedStatics
 			};
 			body.push(classStatement(item, cls));
 		}

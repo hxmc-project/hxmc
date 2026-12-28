@@ -18,6 +18,7 @@ enum Use {
 	UAbstract(a:TAbstract, file:Int);
 	URaw(text:String, file:Int);
 	URefer(path:String);
+	UClassNamed(c:TClass, subclasses:Bool);
 	// a split lowered at its call site is done; back to the caller's file
 	USplitDone(split:Int, caller:Int);
 	ULocals(names:Array<String>, file:Int);
@@ -109,6 +110,8 @@ class Lowering implements Lower.Resolve {
 	}
 
 	public function refer(path:String):Void uses.push(URefer(path));
+
+	public function classNamed(c:TClass, subclasses:Bool):Void uses.push(UClassNamed(c, subclasses));
 
 	public function stdExtern(c:TClass):Bool return gen.stdExtern(c);
 
