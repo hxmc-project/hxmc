@@ -15,6 +15,61 @@ class NSocket {
 		this.fd = fd;
 }
 
+// socket_poll_alloc's 'poll: the sockets of the last prepare (the readers
+// first) and the index arrays events fills, each ended by -1
+class NPoll {
+	public final ridx:NArr;
+	public final widx:NArr;
+
+	final max:Int;
+	final fds:Array<Int>;
+	final ev:Array<Int>;
+	final rev:Array<Int>;
+	var rcount = 0;
+	var wcount = 0;
+
+	public function new(max:Int) {
+		this.max = max;
+		fds = [for (_ in 0...max) 0];
+		ev = [for (_ in 0...max) 0];
+		rev = [for (_ in 0...max) 0];
+		ridx = Arr.make(max + 1);
+		widx = Arr.make(max + 1);
+		for (i in 0...max + 1) {
+			ridx[i] = -1;
+			widx[i] = -1;
+		}
+	}
+
+	public function prepare(rs:NArr, ws:NArr) {
+		if (rs.length + ws.length > max) throw new NekoError(NStr.of("Too many sockets in poll"));
+		for (i in 0...rs.length) {
+			fds[i] = SocketPrims.sock(rs[i]).fd;
+			ev[i] = hxmc.net.Poll.IN;
+		}
+		for (i in 0...ws.length) {
+			fds[rs.length + i] = SocketPrims.sock(ws[i]).fd;
+			ev[rs.length + i] = hxmc.net.Poll.OUT;
+		}
+		rcount = rs.length;
+		wcount = ws.length;
+	}
+
+	// (Neko's timeout: whole milliseconds, negative waits without a limit)
+	public function events(timeout:Float) {
+		var tot = rcount + wcount, ms = Std.int(timeout * 1000);
+		if (NativeNet.poll(fds, ev, rev, tot, ms < 0 ? -1.0 : ms / 1000) < 0) throw Builtins.failure;
+		var k = 0;
+		for (i in 0...rcount)
+			if (rev[i] & (hxmc.net.Poll.IN | hxmc.net.Poll.HUP) != 0) ridx[k++] = i;
+		ridx[k] = -1;
+		k = 0;
+		for (i in rcount...tot)
+			if (rev[i] & (hxmc.net.Poll.OUT | hxmc.net.Poll.HUP) != 0) widx[k++] = i - rcount;
+		widx[k] = -1;
+	}
+}
+
 // libs/std/socket.c over hxmc.NativeNet (file descriptors). Neko's IPv4
 // address is the network-order bytes read as a little-endian Int; NativeNet's
 // is the host-order value.
@@ -152,6 +207,33 @@ class SocketPrims {
 				return r;
 			}
 			return Arr.triple(keep(rs, rf), keep(ws, wf), keep(os, of));
+		});
+		r("socket_poll_alloc", 1, (vm, a) -> {
+			var n = a[0].int();
+			if (n < 0 || n > 1000000) throw Builtins.failure;
+			return new NAbs("poll", new NPoll(n));
+		});
+		r("socket_poll_prepare", 3, (vm, a) -> {
+			var p:NPoll = a[0].abs("poll");
+			p.prepare(a[1].arr(), a[2].arr());
+			return Arr.pair(p.ridx, p.widx);
+		});
+		r("socket_poll_events", 2, (vm, a) -> {
+			var p:NPoll = a[0].abs("poll");
+			p.events(a[1].number());
+			return null;
+		});
+		r("socket_poll", 3, (vm, a) -> {
+			var p:NPoll = a[1].abs("poll"), socks = a[0].arr();
+			p.prepare(socks, Arr.make(0));
+			p.events(a[2].number());
+			var n = 0;
+			while (p.ridx[n].asInt() != -1)
+				n++;
+			var r = Arr.make(n);
+			for (i in 0...n)
+				r[i] = socks[p.ridx[i].asInt()];
+			return r;
 		});
 		r("host_resolve", 1, (vm, a) -> {
 			var name = a[0].str().toString();
