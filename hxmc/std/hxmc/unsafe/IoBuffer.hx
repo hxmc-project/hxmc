@@ -40,6 +40,14 @@ abstract IoBuffer(Ptr) {
 		return cast p;
 	}
 
+	// a buffer of n zeroed bytes and a NUL after them, outside its length: a
+	// C string's memory, its view() the string's bytes
+	public static function allocTerminated(n:Int):IoBuffer {
+		var r = alloc(n + 1);
+		Mem.setI32(cast r, 12, n);
+		return r;
+	}
+
 	// a buffer holding a copy of bytes [pos, pos + len) of b (all of b by default)
 	public static function ofBytes(b:Bytes, pos:Int = 0, len:Int = -1):IoBuffer {
 		if (len < 0) len = b.length - pos;
