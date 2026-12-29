@@ -72,18 +72,21 @@
 #   another platform package (--force) and without, and a frontend's compiler
 #   built from @hxmc/source; and on linux-x64 lix (the six machines and lix
 #   on each in full runs, before publish-npm); publish-npm publishes them on v* tags
-#   and (as nightlies) from main.
+#   and (as nightlies) from main, and from another branch when a dispatch asks
+#   (publish: a branch release, tagged with the branch's name).
 # - upstream-tests (the nightly and dispatches only): upstream's
 #   compiler-side suite (RunCi macro) with the release binaries as haxe
 #   (upstream-tests.yml).
 # - release: a rolling `nightly` pre-release on pushes to main, a release on
-#   v* tags; pages: the website on pushes to main (with the benchmark history
+#   v* tags, a rolling `branch-<name>` pre-release for a branch release; pages: the website on pushes to main (with the benchmark history
 #   of the bench-data branch, which bench.yml writes).
 # Each job names in `needs` only what it uses (the account runs 20 jobs at
 # a time: the jobs that need only rt fill the runners build and corpus leave
 # free in the first minutes), except corpus-verify, which also waits for
 # build (~3 min), as the first minute has no runner left for it;
-# publish-npm, release and pages wait for every check. The jobs' `if` test
+# publish-npm, release and pages wait for every check (publish-npm and
+# release go ahead without macOS jobs that no runner took:
+# .github/unacquired.sh). The jobs' `if` test
 # each direct need by name (a job
 # skipped by `changes`, or rt when the release exists, would otherwise skip
 # everything after it; and at job level needs.*.result also holds such a
@@ -97,16 +100,26 @@ on:
   # nightly: everything, a full run (publishes nothing)
   schedule:
     - cron: '41 2 * * *'
+  # a full run; with publish, on a branch other than main: a branch release
+  # (npm-pack, publish-npm, release), e.g.
+  #   gh workflow run build.yml --ref js-gen -f publish=true
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish a branch release: npm dist-tag and GitHub pre-release named for the branch (not on main)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 # a newer push to a branch cancels its run; main (which publishes), hxmc
-# (which publishes the runtime objects), tags and the nightly run to the end
+# (which publishes the runtime objects), tags, the nightly and branch
+# releases run to the end (a branch release in a group of its own, so pushes
+# to its branch leave it be)
 concurrency:
-  group: build-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'schedule' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/hxmc' && !startsWith(github.ref, 'refs/tags/') }}
+  group: build-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}${{ inputs.publish && '-publish' || '' }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' && !inputs.publish && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/hxmc' && !startsWith(github.ref, 'refs/tags/') }}
 
 env:
   WASMTIME_VERSION: 38.0.1
@@ -681,15 +694,28 @@ jobs:
       - name: The npm packages
         env:
           HXMC_MODULE_CACHE: '0'
+          PUBLISH: ${{ inputs.publish && 'true' || '' }}
         run: |
           set -ex
           v=$(node -p "require('./packages/cli/package.json').version")
+          # the npm dist-tag publish-npm gives the version (a branch's: its
+          # name as a prerelease identifier, starting with a letter and none
+          # of main's tags)
+          tag=
           case "$GITHUB_REF" in
-            refs/tags/v*) v=${GITHUB_REF_NAME#v} ;;
-            refs/heads/main) v=$v-nightly.$(date -u +%Y%m%d).$(git rev-parse --short=7 HEAD) ;;
+            refs/tags/v*) v=${GITHUB_REF_NAME#v}; tag=latest ;;
+            refs/heads/main) v=$v-nightly.$(date -u +%Y%m%d).$(git rev-parse --short=7 HEAD); tag=next ;;
+            refs/heads/*)
+              if [ -n "$PUBLISH" ]; then
+                tag=$(printf '%s' "$GITHUB_REF_NAME" | tr 'A-Z' 'a-z' | tr -cs 'a-z0-9' '-' | sed 's/^-*//; s/-*$//')
+                case "$tag" in [a-z]*) ;; *) tag=branch-$tag ;; esac
+                case "$tag" in latest | next | nightly) tag=branch-$tag ;; esac
+                v=$v-$tag.$(date -u +%Y%m%d).$(git rev-parse --short=7 HEAD)
+              fi ;;
           esac
           make npm NPM_VERSION=$v
           echo "$v" > bin/npm/VERSION
+          echo "$tag" > bin/npm/DIST_TAG
           # -lib: lix's scopes, node_modules, haxelib (and the npm job's copy of the test)
           make test-libraries
           cp hxmc/test/Libraries.hx bin/npm/
@@ -697,7 +723,7 @@ jobs:
           rm -rf bin/npm/frontend && cp -r hxmc/test/frontend bin/npm/frontend
           cat bin/npm/sizes.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
-        with: {name: npm, path: "bin/npm/*.tgz\nbin/npm/Libraries.hx\nbin/npm/frontend/\nbin/npm/VERSION\nbin/npm/sizes.md", retention-days: 7}
+        with: {name: npm, path: "bin/npm/*.tgz\nbin/npm/Libraries.hx\nbin/npm/frontend/\nbin/npm/VERSION\nbin/npm/DIST_TAG\nbin/npm/sizes.md", retention-days: 7}
 
   # the website (site/, make site): its pages, their JavaScript, the
   # playground's WebAssembly, lix under tools/, the benchmark history and the
@@ -1554,16 +1580,30 @@ jobs:
   # npm: the eight packages at one version (npm-pack's), installed and
   # tested by the npm job: the six platform packages, then @hxmc/cli, then
   # @hxmc/source: on v* tags (dist-tag latest) and pushes to main (a
-  # nightly, dist-tags latest and next); never from other branches.
+  # nightly, dist-tags latest and next); from another branch only when a
+  # dispatch asks (publish: <version>-<branch>.<date>.<commit>, the branch's
+  # dist-tag alone).
   # After every check (the full npm set on all six machines: a full run).
+  # test and npm (the jobs with macOS machines) may also have failed or been
+  # cancelled: the first step then lets only macOS jobs that no runner took
+  # through (.github/unacquired.sh).
   publish-npm:
     needs: [changes, build, checks, corpus-verify, corpus, crosshost, npm-pack, site, conformance, fuzz-exec, upstream-suites, test, wasm, playground, npm]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.build.result == 'success' && needs.checks.result == 'success' && needs.corpus-verify.result == 'success' && needs.corpus.result == 'success' && needs.crosshost.result == 'success' && needs.npm-pack.result == 'success' && needs.site.result == 'success' && needs.conformance.result == 'success' && needs.fuzz-exec.result == 'success' && needs.upstream-suites.result == 'success' && needs.test.result == 'success' && needs.wasm.result == 'success' && needs.playground.result == 'success' && needs.npm.result == 'success' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.build.result == 'success' && needs.checks.result == 'success' && needs.corpus-verify.result == 'success' && needs.corpus.result == 'success' && needs.crosshost.result == 'success' && needs.npm-pack.result == 'success' && needs.site.result == 'success' && needs.conformance.result == 'success' && needs.fuzz-exec.result == 'success' && needs.upstream-suites.result == 'success' && needs.test.result != 'skipped' && needs.wasm.result == 'success' && needs.playground.result == 'success' && needs.npm.result != 'skipped' && (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) || github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_type == 'branch' && github.ref != 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      actions: read
       id-token: write
     steps:
+      - uses: actions/checkout@v7
+        with: {sparse-checkout: .github}
+      - name: Only macOS jobs no runner took failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+        run: sh .github/unacquired.sh
       # (npm's trusted publishing, OIDC through id-token: npm 11.5.1 or
       # later, which node 24 ships; each package is registered on npm for
       # this repository and build.yml, without an environment)
@@ -1581,8 +1621,9 @@ jobs:
         run: |
           set -ex
           v=$(cat dl/VERSION)
-          tag=latest
-          case "$GITHUB_REF" in refs/heads/main) tag=next ;; esac
+          # (npm-pack's: latest on tags, next on main, the branch's name)
+          tag=$(cat dl/DIST_TAG)
+          test -n "$tag"
           # a tarball's path starts with ./ (npm reads dl/x.tgz as a GitHub
           # user/repo); versions already published are skipped, so a run that
           # stopped halfway can be run again
@@ -1622,17 +1663,27 @@ jobs:
             done
           fi
 
-  # nightly on main, a release on v* tags
+  # nightly on main, a release on v* tags, a rolling branch-<name>
+  # pre-release for a branch release (without macOS jobs no runner took, as
+  # publish-npm)
   release:
     needs: [changes, build, checks, corpus-verify, corpus, crosshost, npm-pack, site, conformance, fuzz-exec, upstream-suites, test, wasm, playground, npm]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.build.result == 'success' && needs.checks.result == 'success' && needs.corpus-verify.result == 'success' && needs.corpus.result == 'success' && needs.crosshost.result == 'success' && needs.npm-pack.result == 'success' && needs.site.result == 'success' && needs.conformance.result == 'success' && needs.fuzz-exec.result == 'success' && needs.upstream-suites.result == 'success' && needs.test.result == 'success' && needs.wasm.result == 'success' && needs.playground.result == 'success' && needs.npm.result == 'success' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.build.result == 'success' && needs.checks.result == 'success' && needs.corpus-verify.result == 'success' && needs.corpus.result == 'success' && needs.crosshost.result == 'success' && needs.npm-pack.result == 'success' && needs.site.result == 'success' && needs.conformance.result == 'success' && needs.fuzz-exec.result == 'success' && needs.upstream-suites.result == 'success' && needs.test.result != 'skipped' && needs.wasm.result == 'success' && needs.playground.result == 'success' && needs.npm.result != 'skipped' && (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) || github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_type == 'branch' && github.ref != 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v7
+        with: {sparse-checkout: .github}
+      - name: Only macOS jobs no runner took failed
+        env:
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+        run: sh .github/unacquired.sh
       - uses: actions/download-artifact@v8
         with:
           pattern: hxmc-haxe-*
@@ -1658,14 +1709,22 @@ jobs:
             TAG=$GITHUB_REF_NAME
             gh release create "$TAG" --verify-tag --title "hxmc $TAG" --notes "$NOTES" assets/*
           else
-            TAG=nightly
+            if [ "$GITHUB_REF" = refs/heads/main ]; then
+              TAG=nightly
+              TITLE="Nightly ($SHORT)"
+            else
+              # (a branch release: named as its npm dist-tag)
+              TAG=branch-$(cat npm/DIST_TAG)
+              TITLE="Branch $GITHUB_REF_NAME ($SHORT)"
+              NOTES="A branch release of $GITHUB_REF_NAME (npm: @hxmc/cli@$(cat npm/DIST_TAG)). $NOTES"
+            fi
             if gh release view "$TAG" > /dev/null 2>&1; then
               # move the tag, then replace the assets in place (the download URLs stay valid)
               gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true
               gh release upload "$TAG" assets/* --clobber
-              gh release edit "$TAG" --prerelease --title "Nightly ($SHORT)" --notes "$NOTES"
+              gh release edit "$TAG" --prerelease --title "$TITLE" --notes "$NOTES"
             else
-              gh release create "$TAG" --prerelease --target "$GITHUB_SHA" --title "Nightly ($SHORT)" --notes "$NOTES" assets/*
+              gh release create "$TAG" --prerelease --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES" assets/*
             fi
           fi
 
