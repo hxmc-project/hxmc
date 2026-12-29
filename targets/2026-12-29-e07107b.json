@@ -1,0 +1,813 @@
+{
+ "meta": {
+  "date": "2026-12-29T11:14:45",
+  "commit": "e07107b",
+  "cpu": "AMD EPYC 9V45 96-Core Processor / AMD EPYC 7763 64-Core Processor / AMD EPYC 9V74 80-Core Processor / Intel(R) Xeon(R) 6975P-C",
+  "cores": 4,
+  "runs": 3,
+  "modes": ["seq","par"],
+  "port": "bin/port/haxe",
+  "reference": "5.0.0-preview.1",
+  "platform": "Linux-7.0.0-1020-azure-x86_64",
+  "runner": "ubuntu24 20261129.29.1",
+  "run_url": "https://github.com/hxmc-project/hxmc/actions/runs/52508091010",
+  "machines": [{
+    "shard": 0,
+    "cpu": "AMD EPYC 9V45 96-Core Processor",
+    "cores": 4,
+    "runner": "ubuntu24 20261129.29.1",
+    "rows": ["formatter/jvm","formatter/js","self/jvm","self/js"]
+   }, {
+    "shard": 1,
+    "cpu": "AMD EPYC 7763 64-Core Processor",
+    "cores": 4,
+    "runner": "ubuntu24 20261129.29.1",
+    "rows": ["formatter/hlc","formatter/hxb","formatter/lua","self/hlc","self/hxb","self/lua"]
+   }, {
+    "shard": 2,
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "cores": 4,
+    "runner": "ubuntu24 20261129.29.1",
+    "rows": ["formatter/cpp","formatter/neko","formatter/swf","self/cpp","self/neko","self/swf"]
+   }, {
+    "shard": 3,
+    "cpu": "Intel(R) Xeon(R) 6975P-C",
+    "cores": 4,
+    "runner": "ubuntu24 20261129.29.1",
+    "rows": ["formatter/hl","formatter/python","formatter/php","self/hl","self/python","self/php"]
+   }]
+ },
+ "results": [
+  {
+   "project": "formatter",
+   "target": "hxb",
+   "reference": {
+    "cpu": 0.65,
+    "wall": 0.669816,
+    "rss_mb": 127.777344,
+    "status": "ok",
+    "members": 312,
+    "bytes": 2355196
+   },
+   "port": {
+    "cpu": 0.65,
+    "wall": 0.64756,
+    "rss_mb": 91.84375,
+    "status": "ok",
+    "members": 312,
+    "bytes": 2355196
+   },
+   "identical": true,
+   "parallel": {
+    "reference": {
+     "cpu": 0.86,
+     "wall": 0.595288,
+     "rss_mb": 142.503906,
+     "status": "ok",
+     "members": 312,
+     "bytes": 2355196
+    },
+    "port": {
+     "cpu": 0.82,
+     "wall": 0.613879,
+     "rss_mb": 138.472656,
+     "status": "ok",
+     "members": 312,
+     "bytes": 2355196
+    },
+    "identical": false,
+    "diff": "24 of 312 differ: eval/BMFormatterNoIOCode.hxb, eval/JsonParser_48.hxb, eval/StringTools.hxb",
+    "reference_stable": false,
+    "port_stable": false,
+    "reference_repeats": false,
+    "port_repeats": false,
+    "varies": true
+   },
+   "shard": 1
+  },
+  {
+   "project": "formatter",
+   "target": "js",
+   "reference": {
+    "cpu": 0.46,
+    "wall": 0.483392,
+    "rss_mb": 134.144531,
+    "status": "ok",
+    "members": 1,
+    "bytes": 622936
+   },
+   "port": {
+    "cpu": 0.56,
+    "wall": 0.444306,
+    "rss_mb": 111.84375,
+    "status": "ok",
+    "members": 1,
+    "bytes": 622936
+   },
+   "identical": true,
+   "parallel": {
+    "reference": {
+     "cpu": 0.61,
+     "wall": 0.462101,
+     "rss_mb": 147.359375,
+     "status": "ok",
+     "members": 1,
+     "bytes": 622936
+    },
+    "port": {
+     "cpu": 0.63,
+     "wall": 0.418952,
+     "rss_mb": 150.84375,
+     "status": "ok",
+     "members": 1,
+     "bytes": 622936
+    },
+    "identical": true
+   },
+   "shard": 0
+  },
+  {
+   "project": "formatter",
+   "target": "lua",
+   "reference": {
+    "cpu": 0.67,
+    "wall": 0.682056,
+    "rss_mb": 129.949219,
+    "status": "ok",
+    "members": 1,
+    "bytes": 880705
+   },
+   "port": {
+    "cpu": 0.64,
+    "wall": 0.641524,
+    "rss_mb": 96.21875,
+    "status": "ok",
+    "members": 1,
+    "bytes": 880705
+   },
+   "identical": true,
+   "parallel": {
+    "reference": {
+     "cpu": 0.87,
+     "wall": 0.632892,
+     "rss_mb": 141.394531,
+     "status": "ok",
+     "members": 1,
+     "bytes": 880705
+    },
+    "port": {
+     "cpu": 0.8,
+     "wall": 0.607861,
+     "rss_mb": 141.46875,
+     "status": "ok",
+     "members": 1,
+     "bytes": 880705
+    },
+    "identical": true
+   },
+   "shard": 1
+  },
+  {
+   "project": "formatter",
+   "target": "python",
+   "reference": {
+    "cpu": 0.54,
+    "wall": 0.558524,
+    "rss_mb": 142.601563,
+    "status": "ok",
+    "members": 1,
+    "bytes": 875549
+   },
+   "port": {
+    "cpu": 0.46,
+    "wall": 0.466411,
+    "rss_mb": 100.46875,
+    "status": "ok",
+    "members": 1,
+    "bytes": 875549
+   },
+   "identical": true,
+   "parallel": {
+    "reference": {
+     "cpu": 0.7,
+     "wall": 0.497949,
+     "rss_mb": 153.972656,
+     "status": "ok",
+     "members": 1,
+     "bytes": 875549
+    },
+    "port": {
+     "cpu": 0.58,
+     "wall": 0.433829,
+     "rss_mb": 151.09375,
+     "status": "ok",
+     "members": 1,
+     "bytes": 875549
+    },
+    "identical": true
+   },
+   "shard": 3
+  },
+  {
+   "project": "formatter",
+   "target": "php",
+   "reference": {
+    "cpu": 0.53,
+    "wall": 0.541217,
+    "rss_mb": 138.6875,
+    "status": "ok",
+    "members": 212,
+    "bytes": 1983490
+   },
+   "port": {
+    "cpu": 0.45,
+    "wall": 0.452796,
+    "rss_mb": 96.21875,
+    "status": "ok",
+    "members": 212,
+    "bytes": 1983490
+   },
+   "identical": true,
+   "parallel": {
+    "reference": {
+     "cpu": 0.67,
+     "wall": 0.483011,
+     "rss_mb": 150.527344,
+     "status": "ok",
+     "members": 212,
+     "bytes": 1983490
+    },
+    "port": {
+     "cpu": 0.56,
+     "wall": 0.422398,
+     "rss_mb": 147.34375,
+     "status": "ok",
+     "members": 212,
+     "bytes": 1983490
+    },
+    "identical": true
+   },
+   "shard": 3
+  },
+  {
+   "project": "formatter",
+   "target": "neko",
+   "reference": {
+    "cpu": 0.63,
+    "wall": 0.648838,
+    "rss_mb": 146.535156,
+    "status": "ok",
+    "members": 1,
+    "bytes": 421063
+   },
+   "port": {
+    "cpu": 0.57,
+    "wall": 0.560268,
+    "rss_mb": 110.59375,
+    "status": "ok",
+    "members": 1,
+    "bytes": 421063
+   },
+   "identical": true,
+   "parallel": {
+    "reference": {
+     "cpu": 0.77,
+     "wall": 0.579725,
+     "rss_mb": 156.554688,
+     "status": "ok",
+     "members": 1,
+     "bytes": 421063
+    },
+    "port": {
+     "cpu": 0.72,
+     "wall": 0.532451,
+     "rss_mb": 176.71875,
+     "status": "ok",
+     "members": 1,
+     "bytes": 421063
+    },
+    "identical": true
+   },
+   "shard": 2
+  },
+  {
+   "project": "formatter",
+   "target": "hl",
+   "reference": {
+    "cpu": 0.61,
+    "wall": 0.624511,
+    "rss_mb": 145.445313,
+    "status": "ok",
+    "members": 1,
+    "bytes": 351073
+   },
+   "port": {
+    "cpu": 0.55,
+    "wall": 0.542538,
+    "rss_mb": 120.34375,
+    "status": "ok",
+    "members": 1,
+    "bytes": 351073
+   },
+   "identical": true,
+   "parallel": {
+    "reference": {
+     "cpu": 0.84,
+     "wall": 0.514788,
+     "rss_mb": 162.199219,
+     "status": "ok",
+     "members": 1,
+     "bytes": 351073
+    },
+    "port": {
+     "cpu": 0.74,
+     "wall": 0.459044,
+     "rss_mb": 167.96875,
+     "status": "ok",
+     "members": 1,
+     "bytes": 351073
+    },
+    "identical": true
+   },
+   "shard": 3
+  },
+  {
+   "project": "formatter",
+   "target": "hlc",
+   "reference": {
+    "cpu": 0.94,
+    "wall": 0.954896,
+    "rss_mb": 166.882813,
+    "status": "ok",
+    "members": 452,
+    "bytes": 4458753
+   },
+   "port": {
+    "cpu": 0.91,
+    "wall": 0.88757,
+    "rss_mb": 122.21875,
+    "status": "ok",
+    "members": 452,
+    "bytes": 4458753
+   },
+   "identical": true,
+   "parallel": {
+    "reference": {
+     "cpu": 1.27,
+     "wall": 0.746765,
+     "rss_mb": 180.765625,
+     "status": "ok",
+     "members": 452,
+     "bytes": 4458722
+    },
+    "port": {
+     "cpu": 1.22,
+     "wall": 0.791132,
+     "rss_mb": 178.355469,
+     "status": "ok",
+     "members": 452,
+     "bytes": 4458722
+    },
+    "identical": true
+   },
+   "shard": 1
+  },
+  {
+   "project": "formatter",
+   "target": "cpp",
+   "reference": {
+    "cpu": 0.74,
+    "wall": 0.750462,
+    "rss_mb": 136.863281,
+    "status": "ok",
+    "members": 399,
+    "bytes": 3965850
+   },
+   "port": {
+    "cpu": 0.71,
+    "wall": 0.710196,
+    "rss_mb": 97.59375,
+    "status": "ok",
+    "members": 399,
+    "bytes": 3965850
+   },
+   "identical": true,
+   "parallel": {
+    "reference": {
+     "cpu": 0.88,
+     "wall": 0.688025,
+     "rss_mb": 147.894531,
+     "status": "ok",
+     "members": 399,
+     "bytes": 3965828
+    },
+    "port": {
+     "cpu": 0.81,
+     "wall": 0.655342,
+     "rss_mb": 145.71875,
+     "status": "ok",
+     "members": 399,
+     "bytes": 3965828
+    },
+    "identical": true
+   },
+   "shard": 2
+  },
+  {
+   "project": "formatter",
+   "target": "jvm",
+   "reference": {
+    "cpu": 0.78,
+    "wall": 0.800029,
+    "rss_mb": 181.902344,
+    "status": "ok",
+    "members": 727,
+    "bytes": 1709594
+   },
+   "port": {
+    "cpu": 0.85,
+    "wall": 0.719952,
+    "rss_mb": 138.136719,
+    "status": "ok",
+    "members": 727,
+    "bytes": 1709594
+   },
+   "identical": true,
+   "parallel": {
+    "reference": {
+     "cpu": 1.04,
+     "wall": 0.713051,
+     "rss_mb": 203.507813,
+     "status": "ok",
+     "members": 727,
+     "bytes": 1709594
+    },
+    "port": {
+     "cpu": 1.08,
+     "wall": 0.664778,
+     "rss_mb": 185.277344,
+     "status": "ok",
+     "members": 727,
+     "bytes": 1709647
+    },
+    "identical": false,
+    "diff": "55 of 728 differ: formatter/codedata/ParsedCode.class, formatter/marker/MarkEmptyLines.class, formatter/marker/MarkTokenText.class",
+    "reference_stable": false,
+    "port_stable": false,
+    "reference_repeats": false,
+    "port_repeats": false,
+    "varies": true
+   },
+   "shard": 0
+  },
+  {
+   "project": "formatter",
+   "target": "swf",
+   "reference": {
+    "status": "exit 1: 3 | import sys.FileSystem; | |        ^^^^^^^^^^^^^^ | | You cannot access the sys package while targeting flash (for sys.FileSystem)"
+   },
+   "port": null,
+   "identical": null,
+   "shard": 2
+  },
+  {
+   "project": "self",
+   "target": "hxb",
+   "reference": {
+    "cpu": 7.15,
+    "wall": 7.22033,
+    "rss_mb": 1110.273438,
+    "status": "ok",
+    "members": 527,
+    "bytes": 17387569
+   },
+   "port": {
+    "cpu": 5.91,
+    "wall": 5.711099,
+    "rss_mb": 503.53125,
+    "status": "ok",
+    "members": 527,
+    "bytes": 17387569
+   },
+   "identical": true,
+   "parallel": {
+    "reference": {
+     "cpu": 10.29,
+     "wall": 5.303215,
+     "rss_mb": 1155.425781,
+     "status": "ok",
+     "members": 527,
+     "bytes": 17387569
+    },
+    "port": {
+     "cpu": 7.75,
+     "wall": 4.372757,
+     "rss_mb": 552.925781,
+     "status": "ok",
+     "members": 527,
+     "bytes": 17387569
+    },
+    "identical": false,
+    "diff": "263 of 527 differ: eval/StringTools.hxb, eval/codegen/Codegen.hxb, eval/codegen/Dump.hxb",
+    "reference_stable": false,
+    "port_stable": false,
+    "reference_repeats": false,
+    "port_repeats": false,
+    "varies": true
+   },
+   "shard": 1
+  },
+  {
+   "project": "self",
+   "target": "js",
+   "reference": {
+    "status": "exit 1: 26 | #error \"This class is not available on this target\" | |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ | | This class is not available on this target"
+   },
+   "port": null,
+   "identical": null,
+   "shard": 0
+  },
+  {
+   "project": "self",
+   "target": "lua",
+   "reference": {
+    "status": "exit 1: 26 | #error \"This class is not available on this target\" | |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ | | This class is not available on this target"
+   },
+   "port": null,
+   "identical": null,
+   "shard": 1
+  },
+  {
+   "project": "self",
+   "target": "python",
+   "reference": {
+    "cpu": 7.23,
+    "wall": 7.250841,
+    "rss_mb": 1982.328125,
+    "status": "ok",
+    "members": 1,
+    "bytes": 19836920
+   },
+   "port": {
+    "cpu": 5.34,
+    "wall": 5.178435,
+    "rss_mb": 771.136719,
+    "status": "ok",
+    "members": 1,
+    "bytes": 19836920
+   },
+   "identical": true,
+   "parallel": {
+    "reference": {
+     "cpu": 9.72,
+     "wall": 5.602798,
+     "rss_mb": 22.754633,
+     "status": "ok",
+     "members": 1,
+     "bytes": 19836920
+    },
+    "port": {
+     "cpu": 6.73,
+     "wall": 4.208009,
+     "rss_mb": 751.835938,
+     "status": "ok",
+     "members": 1,
+     "bytes": 19836920
+    },
+    "identical": true
+   },
+   "shard": 3
+  },
+  {
+   "project": "self",
+   "target": "php",
+   "reference": {
+    "status": "exit 1: 26 | #error \"This class is not available on this target\" | |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ | | This class is not available on this target"
+   },
+   "port": null,
+   "identical": null,
+   "shard": 3
+  },
+  {
+   "project": "self",
+   "target": "neko",
+   "reference": {
+    "cpu": 8.09,
+    "wall": 8.157707,
+    "rss_mb": 1513.066406,
+    "status": "ok",
+    "members": 1,
+    "bytes": 7798120
+   },
+   "port": {
+    "cpu": 6.19,
+    "wall": 5.956621,
+    "rss_mb": 1052.804688,
+    "status": "ok",
+    "members": 1,
+    "bytes": 7798120
+   },
+   "identical": true,
+   "parallel": {
+    "reference": {
+     "cpu": 10.45,
+     "wall": 6.395513,
+     "rss_mb": 1643.9375,
+     "status": "ok",
+     "members": 1,
+     "bytes": 7798120
+    },
+    "port": {
+     "cpu": 7.83,
+     "wall": 4.763629,
+     "rss_mb": 1072.515625,
+     "status": "ok",
+     "members": 1,
+     "bytes": 7798120
+    },
+    "identical": true
+   },
+   "shard": 2
+  },
+  {
+   "project": "self",
+   "target": "hl",
+   "reference": {
+    "cpu": 8.42,
+    "wall": 8.462192,
+    "rss_mb": 1369.78125,
+    "status": "ok",
+    "members": 1,
+    "bytes": 6845487
+   },
+   "port": {
+    "cpu": 6.97,
+    "wall": 6.655586,
+    "rss_mb": 1174.316406,
+    "status": "ok",
+    "members": 1,
+    "bytes": 6845487
+   },
+   "identical": true,
+   "parallel": {
+    "reference": {
+     "cpu": 12.75,
+     "wall": 5.604256,
+     "rss_mb": 1712.621094,
+     "status": "ok",
+     "members": 1,
+     "bytes": 6845487
+    },
+    "port": {
+     "cpu": 10.05,
+     "wall": 4.480306,
+     "rss_mb": 35.117915,
+     "status": "ok",
+     "members": 1,
+     "bytes": 6845487
+    },
+    "identical": true
+   },
+   "shard": 3
+  },
+  {
+   "project": "self",
+   "target": "hlc",
+   "reference": {
+    "cpu": 12.87,
+    "wall": 12.968103,
+    "rss_mb": 1819.511719,
+    "status": "ok",
+    "members": 3154,
+    "bytes": 74260948
+   },
+   "port": {
+    "cpu": 12.31,
+    "wall": 11.764551,
+    "rss_mb": 1735.046875,
+    "status": "ok",
+    "members": 3154,
+    "bytes": 74260948
+   },
+   "identical": true,
+   "parallel": {
+    "reference": {
+     "cpu": 18.98,
+     "wall": 8.591944,
+     "rss_mb": 2092.226563,
+     "status": "ok",
+     "members": 3154,
+     "bytes": 74260917
+    },
+    "port": {
+     "cpu": 17.11,
+     "wall": 8.431009,
+     "rss_mb": 71.649165,
+     "status": "ok",
+     "members": 3154,
+     "bytes": 74260917
+    },
+    "identical": true
+   },
+   "shard": 1
+  },
+  {
+   "project": "self",
+   "target": "cpp",
+   "reference": {
+    "cpu": 9.3,
+    "wall": 9.359074,
+    "rss_mb": 1342.0625,
+    "status": "ok",
+    "members": 3173,
+    "bytes": 66680515
+   },
+   "port": {
+    "cpu": 7.89,
+    "wall": 7.68353,
+    "rss_mb": 677.652344,
+    "status": "ok",
+    "members": 3173,
+    "bytes": 66680515
+   },
+   "identical": true,
+   "parallel": {
+    "reference": {
+     "cpu": 11.87,
+     "wall": 7.331667,
+     "rss_mb": 1422.394531,
+     "status": "ok",
+     "members": 3173,
+     "bytes": 66680493
+    },
+    "port": {
+     "cpu": 9.2,
+     "wall": 6.446642,
+     "rss_mb": 696.429688,
+     "status": "ok",
+     "members": 3173,
+     "bytes": 66680493
+    },
+    "identical": true
+   },
+   "shard": 2
+  },
+  {
+   "project": "self",
+   "target": "jvm",
+   "reference": {
+    "cpu": 10.94,
+    "wall": 10.975904,
+    "rss_mb": 1364.128906,
+    "status": "ok",
+    "members": 14127,
+    "bytes": 31256992
+   },
+   "port": {
+    "cpu": 10.51,
+    "wall": 8.872771,
+    "rss_mb": 983.300781,
+    "status": "ok",
+    "members": 14127,
+    "bytes": 31256992
+   },
+   "identical": true,
+   "parallel": {
+    "reference": {
+     "cpu": 15.38,
+     "wall": 8.395711,
+     "rss_mb": 1462.238281,
+     "status": "ok",
+     "members": 14127,
+     "bytes": 31261933
+    },
+    "port": {
+     "cpu": 13.43,
+     "wall": 6.849473,
+     "rss_mb": 999.4375,
+     "status": "ok",
+     "members": 14127,
+     "bytes": 31256934
+    },
+    "identical": false,
+    "diff": "1909 of 14145 differ: codegen/Codegen.class, codegen/Converter$Closure_convertField_extractLocalNames_0$Closure_invoke_loop_0.class, codegen/Converter$Closure_convertField_extractLocalNames_0$Closure_invoke_use_0.class",
+    "reference_stable": false,
+    "port_stable": false,
+    "reference_repeats": false,
+    "port_repeats": false,
+    "varies": true
+   },
+   "shard": 0
+  },
+  {
+   "project": "self",
+   "target": "swf",
+   "reference": {
+    "status": "exit 1: 26 | #error \"This class is not available on this target\" | |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ | | This class is not available on this target"
+   },
+   "port": null,
+   "identical": null,
+   "shard": 2
+  }
+ ]
+}
