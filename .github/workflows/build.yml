@@ -80,7 +80,9 @@
 # a time: the jobs that need only rt fill the runners build and corpus leave
 # free in the first minutes), except corpus-verify, which also waits for
 # build (~3 min), as the first minute has no runner left for it;
-# publish-npm, release and pages wait for every check. The jobs' `if` test
+# publish-npm, release and pages wait for every check (publish-npm and
+# release go ahead without macOS jobs that no runner took:
+# .github/unacquired.sh). The jobs' `if` test
 # each direct need by name (a job
 # skipped by `changes`, or rt when the release exists, would otherwise skip
 # everything after it; and at job level needs.*.result also holds such a
@@ -1522,14 +1524,26 @@ jobs:
   # @hxmc/source: on v* tags (dist-tag latest) and pushes to main (a
   # nightly, dist-tags latest and next); never from other branches.
   # After every check (the full npm set on all six machines: a full run).
+  # test and npm (the jobs with macOS machines) may also have failed or been
+  # cancelled: the first step then lets only macOS jobs that no runner took
+  # through (.github/unacquired.sh).
   publish-npm:
     needs: [changes, build, checks, corpus-verify, corpus, crosshost, npm-pack, site, conformance, fuzz-exec, upstream-suites, test, wasm, playground, npm]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.build.result == 'success' && needs.checks.result == 'success' && needs.corpus-verify.result == 'success' && needs.corpus.result == 'success' && needs.crosshost.result == 'success' && needs.npm-pack.result == 'success' && needs.site.result == 'success' && needs.conformance.result == 'success' && needs.fuzz-exec.result == 'success' && needs.upstream-suites.result == 'success' && needs.test.result == 'success' && needs.wasm.result == 'success' && needs.playground.result == 'success' && needs.npm.result == 'success' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.build.result == 'success' && needs.checks.result == 'success' && needs.corpus-verify.result == 'success' && needs.corpus.result == 'success' && needs.crosshost.result == 'success' && needs.npm-pack.result == 'success' && needs.site.result == 'success' && needs.conformance.result == 'success' && needs.fuzz-exec.result == 'success' && needs.upstream-suites.result == 'success' && needs.test.result != 'skipped' && needs.wasm.result == 'success' && needs.playground.result == 'success' && needs.npm.result != 'skipped' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      actions: read
       id-token: write
     steps:
+      - uses: actions/checkout@v7
+        with: {sparse-checkout: .github}
+      - name: Only macOS jobs no runner took failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+        run: sh .github/unacquired.sh
       # (npm's trusted publishing, OIDC through id-token: npm 11.5.1 or
       # later, which node 24 ships; each package is registered on npm for
       # this repository and build.yml, without an environment)
@@ -1588,17 +1602,26 @@ jobs:
             done
           fi
 
-  # nightly on main, a release on v* tags
+  # nightly on main, a release on v* tags (without macOS jobs no runner
+  # took, as publish-npm)
   release:
     needs: [changes, build, checks, corpus-verify, corpus, crosshost, npm-pack, site, conformance, fuzz-exec, upstream-suites, test, wasm, playground, npm]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.build.result == 'success' && needs.checks.result == 'success' && needs.corpus-verify.result == 'success' && needs.corpus.result == 'success' && needs.crosshost.result == 'success' && needs.npm-pack.result == 'success' && needs.site.result == 'success' && needs.conformance.result == 'success' && needs.fuzz-exec.result == 'success' && needs.upstream-suites.result == 'success' && needs.test.result == 'success' && needs.wasm.result == 'success' && needs.playground.result == 'success' && needs.npm.result == 'success' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.build.result == 'success' && needs.checks.result == 'success' && needs.corpus-verify.result == 'success' && needs.corpus.result == 'success' && needs.crosshost.result == 'success' && needs.npm-pack.result == 'success' && needs.site.result == 'success' && needs.conformance.result == 'success' && needs.fuzz-exec.result == 'success' && needs.upstream-suites.result == 'success' && needs.test.result != 'skipped' && needs.wasm.result == 'success' && needs.playground.result == 'success' && needs.npm.result != 'skipped' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v7
+        with: {sparse-checkout: .github}
+      - name: Only macOS jobs no runner took failed
+        env:
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+        run: sh .github/unacquired.sh
       - uses: actions/download-artifact@v8
         with:
           pattern: hxmc-haxe-*

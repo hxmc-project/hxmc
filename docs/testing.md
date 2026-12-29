@@ -161,7 +161,11 @@ tests are `TARGET` skips.
 
 `.github/workflows/build.yml` runs as parallel jobs, each waiting only for
 what it uses. **Gates** marks the jobs `publish-npm` and `release` wait for:
-a release is published only when all of them pass.
+a release is published only when all of them pass. One exception: a macOS
+job that no runner took (GitHub cancels it after about 15 minutes, "The job
+was not acquired by Runner", when macOS machines are short) does not stop
+the release. A macOS job that ran and failed, timed out or was cancelled
+still does (`.github/unacquired.sh`).
 
 | Job | Gates | What |
 | --- | --- | --- |
