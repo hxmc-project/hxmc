@@ -38,6 +38,7 @@ class ElfWriter {
 			case RA64GotLo12: 312;
 			case RA64TlsLeHi12: 549;
 			case RA64TlsLeLo12Nc: 551;
+			case RA64MovwG0: 263;
 			case RA64MovwG0Nc: 264;
 			case RA64MovwG1Nc: 266;
 			case RA64Cond19: 280;
@@ -48,6 +49,8 @@ class ElfWriter {
 			case RSecRel32: 0x1004;
 			case RImgRel32: 0x1005;
 			case RAbs32S: 0x1006;
+			case RA64SecRelU12L: 0x1007;
+			case RA64TlsLeU12L: 0x1008;
 			case _: throw "hxmc: relocation " + k + " on aarch64";
 		}
 	}

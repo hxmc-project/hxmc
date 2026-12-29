@@ -32,6 +32,7 @@ same for that function.
 | `@:hxmc.lib("name")` | the library: `lib<name>.so` (or a full name such as `libGL.so.1`), a DLL, a dylib; a wasm import module |
 | `@:hxmc.link("path")` | an object or archive linked with the program (also `-D hxmc.link=`) |
 | `@:hxmc.fast` | the call stays in the running state: no collection runs during it, so it may take addresses of GC objects. It must be short, must not block, and calls back only callbacks that never collect (`@:hxmc.unsafe`: [Callbacks](#callbacks)) |
+| `@:hxmc.fast(gc)` | the call stays in the running state, as a fast one, but its callbacks may collect: it is a GC point of its caller, and takes no GC objects ([Callbacks](#callbacks)); C functions only |
 | `@:hxmc.blocking` | the call runs in a safe region entered at the call site ([Blocking calls](#blocking-calls)); on a field it overrides its class' `@:hxmc.fast`; on a Haxe function it is `@:hxmc.kernel` too |
 | `@:hxmc.kernel` | a kernel: a Haxe function that never touches the GC heap, memory-safe unless also `@:hxmc.unsafe`, checked, whose calls enter no safe region ([Kernels](#kernels)) |
 | `@:hxmc.varargs(n)` | a variadic function with `n` fixed arguments |
@@ -51,7 +52,8 @@ Types (`hxmc.unsafe`): `Int8` .. `Int64`, `UInt8` .. `UInt64`, `Float32`,
 `void *`), `CString`, `Slice<T>`, and `@:hxmc.struct` classes.
 
 A call that is not `@:hxmc.fast` enters a safe region, so other threads may
-collect meanwhile. Pass it native memory, not GC objects.
+collect meanwhile. Pass it native memory, not GC objects (so too a
+`@:hxmc.fast(gc)` call).
 
 ### C variables
 
@@ -716,6 +718,29 @@ for (row in 0...height) {
 }
 ```
 
+In a program that starts threads (`hxmc.rt.Threads.spawn` reachable:
+`sys.thread.Thread.create`, a pool's) the compiler adds them, and so with
+`-D hxmc.safepoints=1` in any program (`=0`: none; a thread only C starts,
+calling Haxe through callbacks, does not count): a poll at the head of each
+loop and at the entry of each function on a cycle of direct calls, which can
+recurse (`hxmc.ir.Safepoints`:
+one load and a branch, the runtime's `rt_poll` when the flag is set), in the
+functions that reach a GC point already. A no-GC function (one a kernel may
+call), `@:hxmc.unsafe` code and the runtime's own get none. So a long loop in a
+function that reaches no GC point at all (pure arithmetic) still holds
+collections: it needs an explicit poll. The cost is more than the load in
+a loop over Bytes or an Array: after a poll (a GC point) the loop takes the
+data's address again, and a bounds test the compiler drops without one can
+stay (`BytesReadLoops` with polls: 1 or 2 in 4 of its functions). A recursion
+through dynamic calls (a method dispatched, a closure) gets no entry poll: one
+without a loop needs an explicit poll. Measured: an
+HTTP server whose handler spends 100 ms in a loop that allocates nothing, on 1 request in
+10,000, 35,000 requests a second on one core for 30 s: p99 23 ms without, 0.84
+ms with (on a unikernel, the handlers on threads of their own). The compiler
+compiling itself (its own threads): 2% more time, 4% more CPU time (with
+`-D disable-parallelism` 3% less time, its collections starting sooner; a
+poll at every calling function's entry there: 7% more).
+
 ### Handles
 
 A `@:hxmc.handle` abstract is a value only C makes, as .NET's `SafeHandle`
@@ -878,6 +903,22 @@ has no safe region: a callback it calls must be `@:hxmc.unsafe` (it never
 collects); another one ends the program with a message, as the call's
 caller holds references a collection would not update. An `@:hxmc.unsafe`
 callback may run on any thread, including threads the runtime does not know.
+A callback whose address no live code takes is left out with what only it
+calls ([Reachability](hxmc.md#reachability)).
+
+A C function that calls back often, and whose callbacks collect, is declared
+`@:hxmc.fast(gc)`: its call stays in the running state, as a fast one's (no
+safe region to enter and leave, each a handshake with the collector), but
+it is a GC point of its caller, whose references are in their shadow-stack
+slots across it, and it marks the thread (`Threads.reentryMark`; such
+calls nest). Its callbacks then run as they are, without a region to leave: the
+wrapper takes the mark off for the callback's own C calls and puts it back
+on return. The function must not block outside its callbacks (other
+threads wait for it to reach a GC point before they collect), and takes no
+GC objects: a collection in a callback may move them. A code generator's
+entry into the code it made, whose helpers allocate, is one.
+`FastGcCallbacks` checks it through minor and major collections in nested
+callbacks.
 
 ### Unsafe code
 
@@ -1015,7 +1056,12 @@ s[3].y = 2;                                  // in place
   `Slice<S>` instead of `Array<S>`, `@:generic` or `inline` for generic
   code. The list and the reasons: [hxmc.md](hxmc.md#where-struct-values-are-boxed).
 - **Closures** may take and return struct values, but not capture a
-  struct local.
+  struct local. Function types that differ only in their structs
+  (`(o, CGSize) -> Void`, `(o, NSRange) -> Void`) are signatures of their
+  own: a signature's key names its structs after its letters
+  (`Program.sigKey`). A structure's function field, or an interface's,
+  takes and returns them too (`d.sizeChanged(o, size)`), a class's
+  method there as well.
 - **Performance**: scalar replacement keeps struct math in registers;
   `acc = acc + d * 0.5` over three-double vectors is three `fadd`s.
 
@@ -1526,8 +1572,8 @@ try {
   goes on as Haxe throws do (an `@catch` of the C code calling the callback
   does not see it).
 - **Natively**: the program's Haxe functions name a personality routine in
-  their unwind tables (`__eh_frame`, with the program's first Objective-C
-  reference), which claims an Objective-C exception for the first Haxe
+  their unwind tables (`__unwind_info`'s personalities, with the
+  program's first Objective-C reference), which claims an Objective-C exception for the first Haxe
   frame the C++ ABI's search reaches and resumes that frame in the
   runtime's catch. Exceptions of C++ pass through Haxe frames as before.
 
@@ -1679,6 +1725,87 @@ haxelib, used as `-lib <name>`:
   `--wait stdio`, which hxmc does not have: in VS Code, use npm;
 - haxelib: `haxelib git apple-appkit https://github.com/hx-objc/apple-appkit`
   (its `haxelib.json` names its dependencies by their Git URLs).
+
+### Availability
+
+The SDKs' declarations say which version introduced them, on the
+platforms where that is newer than hxmc's oldest, as conditions written
+the way `#if` and `@:require` write them:
+
+```haxe
+@:hxmc.available(macos >= 14.0, ios >= 17.0, maccatalyst >= 17.0)
+function setPreferredFrameRateRange(range:CAFrameRateRange):Void;
+```
+
+A platform it does not list has it in every version, except Mac
+Catalyst, which takes iOS's version where it has none of its own (as
+clang infers it). A version is read
+from the literal as written, so `10.15` is newer than `10.9`; one with a
+patch level is `version("10.15.4")`. The platforms are `macos`, `ios`,
+`maccatalyst`, `tvos`, `watchos`, `visionos` and `driverkit`. A program
+runs on systems from its deployment target on: `-D
+hxmc.macos-min-version` (11.0 on arm64, 10.15 on x86-64) or `-D
+hxmc.ios-min-version` (15.0, also Mac Catalyst's). Using something newer
+is a warning, an error with `-D hxmc.strict`:
+
+```
+NSView.setPreferredFrameRateRange: macOS 14.0 and later, the deployment target is 11.0 (guard it with Platform.supports(...))
+```
+
+`Platform.supports` asks at run time whether the system has the
+declaration:
+
+```haxe
+import hxmc.Platform;
+
+if (Platform.supports(view.setPreferredFrameRateRange))
+  view.setPreferredFrameRateRange(range);
+else
+  trace('Update your OS');
+
+// several APIs at once
+if (Platform.supports(NSFoo) && Platform.supports(view.setPreferredFrameRateRange))
+  view.setPreferredFrameRateRange(NSFoo.range());
+
+function start(view:NSView) {
+  if (!Platform.supports(view.setPreferredFrameRateRange)) return;
+  view.setPreferredFrameRateRange(range);     // after the early return
+}
+
+@:hxmc.available(macos >= 14.0)               // its callers are checked instead
+function animate(view:NSView)
+  view.setPreferredFrameRateRange(range);
+```
+
+- **`Platform.supports(x)`** names a declaration without calling it: a
+  method (`view.setPreferredFrameRateRange`, `NSView.someStatic`), a
+  property, a class (`NSFoo`), a static or an enum constant. Its
+  versions are those x's uses need, its own and its class's. It is
+  `true` where the deployment target has them or the declaration leaves
+  the platform out (and on other systems), a constant that drops the
+  other branch. Else it asks dyld once, as clang's `@available` does,
+  and keeps the answer. It is a macro (`hxmc.Supports`): it types x
+  with `Context.typeExpr` only to find the declaration and reads its
+  metadata; the typed expression is dropped, so no closure of an extern
+  method reaches the program. A declaration without `@:hxmc.available`
+  is in every version: `true`, with a warning.
+- **Uses** are calls, property reads and writes, a class as a value,
+  `new`, enum constants and a class extending a newer one. Each needs
+  its declaration's version and its class's (on an enum abstract, put it
+  on each constant: Haxe inlines them). A use is guarded by what needs
+  no more than the guard's declaration: in the then-branch of `if
+  (Platform.supports(x))`, on the right of `&&` (so `supports(a) &&
+  supports(b)` allows both), in the else-branch of `if (!...)`, on the
+  right of `||` after `!`, and after `if (!...) return;` (or `throw`,
+  `break`, `continue`). Inlined code is checked where it lands.
+- **No `#if` on versions**: a program is typed once for all native
+  targets, so the deployment target is not a define. Where the target
+  already has a declaration, `Platform.supports(x)` is the constant
+  `true` and the other branch is not compiled, as with `Platform.os()`.
+- **Weak imports**: a C function, C variable or Objective-C class newer
+  than the deployment target is imported weakly, so the program still
+  launches on an older system, where its address is null. Calling it
+  there crashes, which is what the check is for.
 
 ## COM
 

@@ -106,9 +106,9 @@ class Os {
 	@:hxmc.kernel public static function yield()
 		if (windows()) K.SwitchToThread() else C.sched_yield();
 
-	// the processors online (Linux; elsewhere 1)
+	// the processors online (Linux and macOS; elsewhere 1)
 	@:hxmc.kernel public static function cpus():Int
-		return Platform.os() == 0 ? C.sysconf(84).toInt() : 1; // _SC_NPROCESSORS_ONLN
+		return Platform.os() == 0 ? C.sysconf(84).toInt() : mac() ? C.sysconf(58).toInt() : 1; // _SC_NPROCESSORS_ONLN
 
 	// the physical memory in bytes, 0 when unknown (Linux but Android: _SC_PHYS_PAGES)
 	@:hxmc.unsafe public static function physicalBytes():I64 {
@@ -123,13 +123,13 @@ class Os {
 	static var pageBytes:Int;
 
 	@:hxmc.unsafe public static function pageSize():Int {
-		if (pageBytes == 0) pageBytes = windows() ? WinRt.rtPageSize().toInt() : C.sysconf(L.SC_PAGESIZE).toInt();
+		if (pageBytes == 0) pageBytes = #if (!hxmc.os || hxmc.os == "windows") windows() ? WinRt.rtPageSize().toInt() : #end C.sysconf(L.SC_PAGESIZE).toInt();
 		return pageBytes;
 	}
 
 	// null on failure
 	@:hxmc.unsafe public static function reserve(bytes:I64):Ptr {
-		if (windows()) return WinRt.reserve(bytes);
+		#if (!hxmc.os || hxmc.os == "windows") if (windows()) return WinRt.reserve(bytes); #end
 		var p = C.mmap(Ptr.nil(), bytes, L.PROT_READ | L.PROT_WRITE, L.MAP_PRIVATE | L.MAP_ANONYMOUS | L.MAP_NORESERVE, -1, 0);
 		return p.toI64() == -1 ? Ptr.nil() : p;
 	}
@@ -138,7 +138,7 @@ class Os {
 	// MAP_FIXED_NOREPLACE, a hint to kernels before 4.17, whose other address
 	// is given back; Windows: VirtualAlloc's address, a multiple of 64 KB)
 	@:hxmc.unsafe public static function reserveAt(at:Ptr, bytes:I64):Ptr {
-		if (windows()) return WinRt.reserveAt(at, bytes);
+		#if (!hxmc.os || hxmc.os == "windows") if (windows()) return WinRt.reserveAt(at, bytes); #end
 		var p = C.mmap(at, bytes, L.PROT_READ | L.PROT_WRITE, L.MAP_PRIVATE | L.MAP_ANONYMOUS | L.MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
 		if (p.toI64() == -1) return Ptr.nil();
 		if (p.toI64() != at.toI64()) {
@@ -159,19 +159,54 @@ class Os {
 
 	static inline var MAP_FIXED = 0x10; // (Linux's and macOS's)
 
+	// whether a file of `bytes` bytes is mapped (hxmc.MappedFile): from 64 KB,
+	// where the page for the header and the last page's rest, never freed,
+	// cost little next to a copy in the heap, which a collection can free;
+	// below 2 GB, a Bytes' length
+	public static inline function mappable(bytes:I64):Bool
+		return bytes >= (64 << 10) && bytes < 0x7FFFFFFF;
+
+	// the first `bytes` bytes (> 0) of the open file fd mapped copy-on-write
+	// (writes reach a private copy of their page, never the file), after
+	// memory of the program's own (8 bytes at least, writable: a header);
+	// null when not mapped. Never unmapped (hxmc.MappedFile). Linux and
+	// macOS: Windows' is WinRt.mapFile.
+	@:hxmc.unsafe public static function mapFile(fd:Int, bytes:I64):Ptr {
+		// (a reservation whose first page stays anonymous, the file mapped
+		// over the rest: mmap's offset 0 starts a page, so the header needs
+		// a page before it)
+		var page:I64 = pageSize();
+		var size = page + ((bytes + page - 1) & ~(page - 1));
+		var p = reserve(size);
+		if (p.isNull()) return p;
+		var d = C.mmap(p.addL(page), bytes, L.PROT_READ | L.PROT_WRITE, L.MAP_PRIVATE | MAP_FIXED, fd, 0);
+		if (d.toI64() == -1) {
+			release(p, size);
+			return Ptr.nil();
+		}
+		return d;
+	}
+
 	@:hxmc.unsafe public static function release(p:Ptr, bytes:I64)
-		if (windows()) WinRt.release(p, bytes) else C.munmap(p, bytes);
+		#if (!hxmc.os || hxmc.os == "windows") if (windows()) WinRt.release(p, bytes) else #end C.munmap(p, bytes);
 
 	// never committed: an access faults
 	@:hxmc.unsafe public static function guard(p:Ptr, bytes:I64)
-		if (windows()) WinRt.guard(p, bytes) else C.mprotect(p, bytes, L.PROT_NONE);
+		#if (!hxmc.os || hxmc.os == "windows") if (windows()) WinRt.guard(p, bytes) else #end C.mprotect(p, bytes, L.PROT_NONE);
 
 	// the pages go back to the system (zeros when touched again); false: not done
+	// (Apple's: fresh pages mapped over them, as MADV_DONTNEED there leaves the
+	// pages as they were, dirty and counted in the task's footprint, which is
+	// what iOS ends an app for and what Activity Monitor shows)
 	@:hxmc.unsafe public static function decommit(p:Ptr, bytes:I64):Bool {
+		if (bytes <= (0 : I64)) return true;
+		#if (!hxmc.os || hxmc.os == "windows")
 		if (windows()) {
 			WinRt.decommit(p, bytes);
 			return true;
 		}
+		#end
+		if (mac()) return !mapOver(p, bytes).isNull();
 		return C.madvise(p, bytes, L.MADV_DONTNEED) == 0;
 	}
 
@@ -353,11 +388,13 @@ class Os {
 	// ---- descriptors: poll (Windows: WSAPoll, sockets only)
 
 	@:hxmc.unsafe public static function poll(fds:Ptr, n:Int, ms:Int):Int {
+		#if (!hxmc.os || hxmc.os == "windows")
 		if (windows()) {
 			var r = W.WSAPoll(fds, n, ms);
 			if (r < 0) setErrno(WinRt.sockErrno(W.WSAGetLastError()));
 			return r;
 		}
+		#end
 		return C.poll(fds, (n : I64), ms);
 	}
 

@@ -25,10 +25,12 @@ class Driver {
 	function new(prog:Program, out:String, o:Options) {
 		this.o = o;
 		this.out = o.output != null ? o.output : out;
-		prep = new Prep(prog);
 		abi = Abi.get(o.target);
+		prog.safepoints = abi.wasm ? false : o.safepoints;
+		prep = new Prep(prog);
 		abi.setLibc(o.libc);
 		abi.framePointers = !abi.wasm && (abi.arm || o.framePointers);
+		if (!o.pac) abi.pac = false;
 		if (o.shared && (abi.os == "macos" || abi.os == "windows")) {
 			// (macOS and iOS: a Mach-O dylib, LinkMachO; Windows: a DLL, LinkPE; the code is position-independent already)
 			abi.output = SharedLibrary;
@@ -114,10 +116,12 @@ class Driver {
 	var escRemoved = 0;
 	var escFolds = 0;
 	var loopsVersioned = 0; // (LoopVersion)
+	var floatCounters = 0; // (FloatCounters)
 	var allocsFolded = 0; // (Fold)
 	var rootStores = 0; // (Frames)
 	var freshStores = 0; // (Opt.freshTargets)
 	var framesRemoved = 0;
+	var framesMerged = 0;
 	var mirBefore = 0;
 	var mirAfter = 0;
 	var devirtualized = 0; // (Inline.devirtualize)
@@ -273,6 +277,15 @@ class Driver {
 			// lowering only allocation folding, the CFG's cleanup and
 			// dead code
 			if (o.opt) new Sroa(mf).run();
+			// (Float counters of Int ranges: Ints, before the loop passes)
+			if (o.opt && (interp == null || !interp.wants(fn))) {
+				var c = FloatCounters.run(mf);
+				if (c > 0) {
+					lock.acquire();
+					floatCounters += c;
+					lock.release();
+				}
+			}
 			// (Array reads in counted loops tested once before them)
 			if (o.opt && (interp == null || !interp.wants(fn))) {
 				var lv = new LoopVersion(mf);
@@ -297,11 +310,12 @@ class Driver {
 				// (the rooted locals' slots nothing reads any more)
 				var fs = new Frames(mf);
 				fs.run();
-				if (fs.storesRemoved > 0 || fs.frameRemoved || op.freshStores > 0) {
+				if (fs.storesRemoved > 0 || fs.frameRemoved || fs.merged > 0 || op.freshStores > 0) {
 					lock.acquire();
 					freshStores += op.freshStores;
 					rootStores += fs.storesRemoved;
 					if (fs.frameRemoved) framesRemoved++;
+					framesMerged += fs.merged;
 					lock.release();
 				}
 			}
@@ -317,7 +331,7 @@ class Driver {
 			}
 			// divisions by constants multiplied (not interpreted: one instruction there)
 			if (o.opt && (interp == null || !interp.wants(fn))) DivConst.run(mf);
-			if (o.opt) Opt.lowered(mf);
+			if (o.opt) Opt.lowered(mf, abi.arm);
 			var before = mf.vals.length;
 			mf.compact();
 			if (o.stats) {
@@ -465,14 +479,22 @@ class Driver {
 	function stats(t0:Float, t1:Float, t2:Float) {
 		if (!o.stats) return;
 		Sys.println('hxmc: ${prep.p.funcs.length} functions');
+		var known = 0, quiet = 0;
+		for (f in prep.p.funcs)
+			if (f.writes != Effects.UNKNOWN) {
+				known++;
+				if (f.writes & ~(1 << Opt.MCallOnly) == 0) quiet++;
+			}
+		Sys.println('hxmc: effects: $known functions with a summary, $quiet of them writing nothing');
 		Sys.println('hxmc: prepare ${ms(t1 - t0)}, codegen ${ms(t2 - t1)} (cpu: mir ${ms(tm[0])}, isel ${ms(tm[1])}, regalloc ${ms(tm[2])}, emit ${ms(tm[3])})');
 		Sys.println('hxmc: regalloc: $raFuncs functions, $raRounds rounds, $raInsns instructions');
 		Sys.println('hxmc: MIR value table: $mirBefore -> $mirAfter entries before backends');
 		Sys.println('hxmc: escape: $escRemoved allocation sites replaced, $escFolds type tests folded (cpu ${ms(escTime)})');
 		Sys.println('hxmc: $allocsFolded allocations folded into the one before them (Fold)');
+		Sys.println('hxmc: $floatCounters Float counters made Ints (FloatCounters)');
 		Sys.println('hxmc: $loopsVersioned loops versioned (LoopVersion)');
 		if (o.llvm != null) Sys.println('hxmc: llvm: $llvmFuncs functions; native: ' + [for (k => v in llvmWhy) '$v ($k)'].join(", "));
-		Sys.println('hxmc: frames: $rootStores root stores and $framesRemoved frames removed; $freshStores write barriers of objects just allocated left out; $devirtualized virtual calls made direct');
+		Sys.println('hxmc: frames: $rootStores root stores and $framesRemoved frames removed, $framesMerged inlined frames merged; $freshStores write barriers of objects just allocated left out; $devirtualized virtual calls made direct');
 		escSlow.sort((a, b) -> a.t < b.t ? 1 : -1);
 		for (x in escSlow.slice(0, 8))
 			Sys.println('  escape ${ms(x.t)}\t${x.name}');
@@ -497,12 +519,13 @@ class Driver {
 	public static function outputKey(kind:CacheKind, out:String):CacheKey
 		return CacheKey.of(kind, "hxmc-out|" + (try sys.FileSystem.absolutePath(out) catch (_:Dynamic) out));
 
+	// (+min=: the deployment target, which hxmc.Platform.supports folds against)
 	// (+pgo=: the LLVM profile's path, time and size: codeKey has only the flag)
 	function toolKey():String {
 		var p = Sys.programPath();
 		var st = try sys.FileSystem.stat(p) catch (_:Dynamic) null;
-		return "hxmc|" + abi.rtName + (abi.uikit() ? "+" + abi.platform : "") + (o.wasmLegacyEh ? "+legacy-eh" : "") + (abi.framePointers ? "+fp" : "") + (hxmc.ir.Lower.lines ? "+lines" : "")
-			+ (hxmc.ir.Lower.nullChecks != abi.wasm ? "+null-checks=" + (hxmc.ir.Lower.nullChecks ? 1 : 0) : "") + (hxmc.ir.Lower.spanChecks ? "" : "+span-checks=0") + (hxmc.ir.Lower.verifyTags ? "+verify-tags" : "")
+		return "hxmc|" + abi.rtName + (abi.uikit() ? "+" + abi.platform : "") + (abi.os == "macos" && (o.iosMinos != LinkMachO.IOS_MIN || o.macosMinos != 0) ? "+min=" + StringTools.hex(o.minos(abi)) : "") + (o.wasmLegacyEh ? "+legacy-eh" : "") + (abi.framePointers ? "+fp" : "") + (hxmc.ir.Lower.lines ? "+lines" : "")
+			+ (hxmc.ir.Lower.nullChecks != abi.wasm ? "+null-checks=" + (hxmc.ir.Lower.nullChecks ? 1 : 0) : "") + (hxmc.ir.Lower.spanChecks ? "" : "+span-checks=0") + (hxmc.ir.Lower.verifyTags ? "+verify-tags" : "") + (hxmc.ir.Lower.gcLow ? "+gc=low-latency" : "")
 			+ (abi.output == SharedLibrary ? "+shared" : "") + (o.interp != null ? "+interp=" + o.interp : "") + (o.mirHost ? "+mirhost" : "") + o.codeKey
 			+ (o.llvm != null && o.llvmPgo != null && o.llvmPgo != "gen" ? "+pgo=" + o.llvmPgo + "@" + sys.FileSystem.stat(o.llvmPgo).mtime.getTime() + ":" + sys.FileSystem.stat(o.llvmPgo).size : "") + "|" +(st == null ? "?" : st.size + "@" + st.mtime.getTime()) + "|";
 	}
@@ -734,7 +757,7 @@ class Driver {
 		if (interp != null) interp.table(data) else if (Lambda.exists(prep.p.funcs, f -> f.module == "hxmc.rt.Interp")) hxmc.interp.InterpGen.InterpSet.emptyTable(data);
 		// (the functions and their lines for the runtime's stacks: StackTable)
 		Dwarf.enabled = o.debugLines;
-		data.defineAbs(StackTable.FLAGS, (prep.p.stacks && !abi.wasm && !o.mirHost ? StackTable.flags(prep.p) : 0) | (jni > 0 ? StackTable.JNI : 0)
+		data.defineAbs(StackTable.FLAGS, (prep.p.stacks && !abi.wasm && !o.mirHost ? StackTable.flags(prep.p) | ((abi.handlerPrev >> 3) << StackTable.HANDLER_PREV) : 0) | (jni > 0 ? StackTable.JNI : 0)
 			| (o.llvm != null && abi.os == "windows" && !abi.arm ? StackTable.WIN64_LLVM : 0));
 		// (LLVM, deferred: compiled now, the program-wide numbers known: -D hxmc.llvm-consts)
 		if (llvmPending.length > 0) {
@@ -888,10 +911,9 @@ class Driver {
 			l.dylibs = dylibs;
 			l.loads = [for (lib in hxmc.ir.CInterop.LOADS.keys()) LinkInputs.libFile(lib, abi)];
 			l.loads.sort(Reflect.compare);
-			if (abi.uikit()) {
-				l.minos = o.iosMinos;
-				l.sdk = o.iosSdk;
-			}
+			l.minos = o.minos(abi);
+			l.weak = hxmc.ir.CInterop.WEAK;
+			if (abi.uikit()) l.sdk = o.iosSdk;
 			l.fixupChains = o.fixupChains;
 			l.wantDsym = o.dsym;
 			if (o.codesigned()) {
@@ -1007,13 +1029,44 @@ class Driver {
 
 // The order blocks are laid out in: reverse postorder (Cfg), the cold blocks
 // (slow paths) at the end.
+// The blocks' order in the code: reverse postorder, the slow paths last;
+// but after a block that branches out of its loop on one side, the side
+// staying in the loop (a loop's test in its middle, while (a && b): the
+// rest of the round falls through, not the code after the loop, so the
+// round takes one branch back instead of a branch to its end and one back)
 class Layout {
 	public static function order(f:MFunc):haxe.ds.Vector<MBlock> {
-		var rpo = f.cfg().rpo;
-		var r = new haxe.ds.Vector<MBlock>(rpo.length);
+		var cfg = f.cfg(), rpo = cfg.rpo, n = rpo.length;
+		var r = new haxe.ds.Vector<MBlock>(n);
 		var k = 0;
-		for (b in rpo)
-			if (!b.cold) r[k++] = b;
+		var placed = new haxe.ds.Vector<Bool>(n);
+		cfg.loops();
+		var head = cfg.loopHead;
+		// after a branch that leaves its loop on one side, the other side
+		function next(b:MBlock):Null<MBlock> {
+			var t = b.term();
+			if (t == null || t.op != Br) return null;
+			var h = head[cfg.index(b)];
+			if (h < 0) return null;
+			var x = cfg.index(t.targets[0]), y = cfg.index(t.targets[1]);
+			if (x < 0 || y < 0) return null;
+			var inX = head[x] == h, inY = head[y] == h;
+			if (inX == inY) return null;
+			var s = inX ? x : y;
+			return placed[s] || rpo[s].cold ? null : rpo[s];
+		}
+		var start = 0;
+		while (true) {
+			while (start < n && (placed[start] || rpo[start].cold))
+				start++;
+			if (start == n) break;
+			var b = rpo[start];
+			while (b != null) {
+				placed[cfg.index(b)] = true;
+				r[k++] = b;
+				b = next(b);
+			}
+		}
 		for (b in rpo)
 			if (b.cold) r[k++] = b;
 		return r;

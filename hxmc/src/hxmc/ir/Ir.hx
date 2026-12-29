@@ -304,6 +304,9 @@ class LambdaInfo {
 	// false only for a kernel that provably writes none; Opt keeps scalar
 	// statics across a call of one that writes none, MIns.keepsStatics)
 	public var writesStatics:Bool = true;
+	// the memory classes (Opt.MOther...) it may write, its callees' included
+	// (Facts.findEffects; -1: unknown, every class): MIns.kills of its calls
+	public var writes:Int = -1;
 	// it calls rt_blocking_enter (blocksHere), or a function that does
 	// (blocks): another thread may collect while it runs (Facts.findNoGc)
 	public var blocks:Bool = false;
@@ -339,7 +342,12 @@ class LambdaInfo {
 	// declared @:hxmc.collects: it runs the collector (the entries of a
 	// collector written in Haxe, whose code is otherwise no-GC): never noGc
 	public var collects:Bool = false;
+	public var polled:Bool = false; // (Safepoints: its polls added, once)
 	public var cSymbol:Null<String>; // @:hxmc.export: the symbol (the runtime's C code calls it)
+	// a @:hxmc.callback's entry (Lower.callback): C finds cSymbol only through
+	// an address live code takes (Callback.addr, a typed binding's callback
+	// parameter: Mem.sym of it), so Reach makes it live there, not a root
+	public var callback:Bool = false;
 	// (Facts) of the runtime's exports: the families hxmc.ir.RuntimeSymbols
 	// lists it for, which MirWriter.call checks; -1: not the runtime's
 	public var rtFamilies:Int = -1;
@@ -537,6 +545,9 @@ class Program {
 	// (Reach) whether the program reads stacks (haxe.NativeStackTrace.toHaxe live, or -D hxmc.stacks): the table of its functions and lines (hxmc.StackTable)
 	public var stacks = false;
 	public var liveSelectors:Null<Vector<Bool>> = null;
+	// (Options.safepoints) polls added after the no-GC functions are known (hxmc.ir.Safepoints);
+	// null: when the program starts threads (Safepoints.on)
+	public var safepoints:Null<Bool> = false;
 
 	public function new() {}
 
@@ -545,13 +556,36 @@ class Program {
 
 	var sigKeys = new Map<String, SigInfo>();
 
+	// a signature's key: a letter per argument (Ir.repr), '_' and the
+	// result's, which the runtime reads (rt_sig_keys: Dyn.sigArgs,
+	// closOfSig, anonCallSlow); then, when structs are among them, '|' and
+	// their names in order (sigLetters drops them), as 's' is every struct's
+	// letter: (Owner, Size) -> Void and (Owner, Range) -> Void are two
+	// signatures, each passing its own struct (the second was the first's,
+	// "the struct Range used as the struct Size"). A closure of such a
+	// signature never reaches the runtime's dynamic calls (FnLower.coerce)
 	public static function sigKey(args:Array<Ty>, ret:Ty):String {
 		var b = new StringBuf();
 		for (a in args)
 			b.add(Ir.repr(a));
 		b.add("_");
 		b.add(Ir.repr(ret));
+		var sep = "|";
+		for (t in args.concat([ret]))
+			switch t {
+				case TStruct(n, _):
+					b.add(sep);
+					b.add(n);
+					sep = ",";
+				case _:
+			}
 		return b.toString();
+	}
+
+	// the letters of a signature's key, without its structs' names (sigKey)
+	public static function sigLetters(key:String):String {
+		var i = key.indexOf("|");
+		return i < 0 ? key : key.substr(0, i);
 	}
 
 	// the signature of this key, if the program has one (no new one made:

@@ -442,6 +442,7 @@ class ObjC {
 		if (lib == null) return null;
 		var name = className(c);
 		l.objcDeclare(Symbol(CLASS_SYM + name, lib));
+		if (Available.weak(c)) l.objcDeclare(Weak(CLASS_SYM + name));
 		return CLASSREF + name;
 	}
 
@@ -504,7 +505,7 @@ class ObjC {
 			throw new LowerError('Objective-C method $name: the result has no C type a message can return', where);
 		// (@:hxmc.fast: no safe region around the message, as a C function's:
 		// short, not blocking; it may call back into Haxe)
-		var fast = cf != null && Lower.hasMeta(":hxmc.fast", cf.cfMeta);
+		var fast = cf != null && CInterop.methodFast("Objective-C method", cf);
 		return declareC(l, args.slice(3), ret, variadic, fast);
 	}
 
@@ -532,7 +533,7 @@ class ObjC {
 		var ret = setter ? CVoid : p.str ? CPtr : ctype(s.ret);
 		if (ret != CVoid && !CInterop.isScalar(ret) && !ret.match(CStruct(_)))
 			throw new LowerError('Objective-C method ${cf.cfName}: the result has no C type a message can return', where);
-		return declareC(l, args, ret, null, Lower.hasMeta(":hxmc.fast", cf.cfMeta));
+		return declareC(l, args, ret, null, CInterop.methodFast("Objective-C method", cf));
 	}
 
 	// the same of a message of C types (args after the receiver and selector);
@@ -588,6 +589,8 @@ class ObjC {
 				CInterop.USER.set(sym, true);
 			case Load(lib):
 				CInterop.LOADS.set(lib, true);
+			case Weak(sym):
+				CInterop.WEAK.set(sym, true);
 			case Variadic(sym, first):
 				FnLower.C_VARIADIC.set(sym, first);
 		}
@@ -1182,6 +1185,8 @@ enum Decl {
 	FastFunc(sym:String, sig:CSig);
 	// symbol sym, of library lib (libobjc's; a class object, classRef)
 	Symbol(sym:String, lib:String);
+	// symbol sym, imported weakly (newer than the deployment target: Available.weak)
+	Weak(sym:String);
 	// library lib, loaded though nothing is imported of it (a category's: memberLibrary)
 	Load(lib:String);
 	// C function sym (a variadic message's, declare) variadic from its argument

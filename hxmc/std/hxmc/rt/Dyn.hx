@@ -29,7 +29,7 @@ class Dyn {
 		var v = Atomic.load64(e);
 		if ((v >>> 32).toInt() == h) {
 			var f = v.toInt() - 1;
-			if (f >= 0 && nameIs(Names.fidName(f), name)) return f;
+			if (f >= 0 && nameIs(Names.nameOf(f), name)) return f;
 		}
 		var f = Names.fidSlow(name);
 		Atomic.store64(e, ((h : I64) << 32) | ((f + 1 : I64) & (((1 : I64) << 32) - 1)));
@@ -62,28 +62,34 @@ class Dyn {
 
 	// ---- lookups (binary searches: the tables are sorted by fid)
 
-	@:hxmc.unsafe static function findField(ty:Ptr, fid:Int):Ptr {
-		var lo = 0, hi = nfields(ty) - 1;
+	@:hxmc.unsafe static inline function findField(ty:Ptr, fid:Int):Ptr {
+		var lo = 0, hi = nfields(ty) - 1, r = Ptr.nil();
 		while (lo <= hi) {
 			var mid = (lo + hi) >> 1;
 			var f = field(ty, mid);
 			var x = fFid(f);
-			if (x == fid) return f;
+			if (x == fid) {
+				r = f;
+				break;
+			}
 			if (x < fid) lo = mid + 1 else hi = mid - 1;
 		}
-		return Ptr.nil();
+		return r;
 	}
 
-	@:hxmc.unsafe static function findMethod(ty:Ptr, fid:Int):Ptr {
-		var lo = 0, hi = nmethods(ty) - 1;
+	@:hxmc.unsafe static inline function findMethod(ty:Ptr, fid:Int):Ptr {
+		var lo = 0, hi = nmethods(ty) - 1, r = Ptr.nil();
 		while (lo <= hi) {
 			var mid = (lo + hi) >> 1;
 			var m = method(ty, mid);
 			var x = mFid(m);
-			if (x == fid) return m;
+			if (x == fid) {
+				r = m;
+				break;
+			}
 			if (x < fid) lo = mid + 1 else hi = mid - 1;
 		}
-		return Ptr.nil();
+		return r;
 	}
 
 	// rt_icache (Names.hx): uint32 t, int32 slot (> 0: field slot + 1; 0: a
@@ -195,10 +201,9 @@ class Dyn {
 		var i = 0;
 		while (i + 1 < n) {
 			var k = Mem.getRefAt(Mem.addr(ov), 0, i);
-			if (!Str.isNull(k)) {
-				var kf:Int = k;
-				if (kf == fid) return i;
-			}
+			if (Str.isNull(k)) break; // (the room after the fields: overflowSet)
+			var kf:Int = k;
+			if (kf == fid) return i;
 			i += 2;
 		}
 		return -1;
@@ -211,10 +216,20 @@ class Dyn {
 			Mem.setRefBarrier(Mem.getRef(Mem.addr(o), 0), 8 * (i + 1), v);
 			return;
 		}
+		// (the fields' pairs first, then room, null keys: a new field in the
+		// room, else in storage twice as long, the fields copied once)
 		var ov = Mem.getRef(Mem.addr(o), 0);
 		var n = Str.isNull(ov) ? 0 : nslots(ov);
 		var key:Dynamic = fid;
-		var nv = Mem.alloc(n + 2, T_OVERFLOW, K_PARR);
+		var end = 0;
+		while (end + 1 < n && !Str.isNull(Mem.getRefAt(Mem.addr(ov), 0, end)))
+			end += 2;
+		if (end + 1 < n) {
+			Mem.setRefBarrier(ov, 8 * (end + 1), v);
+			Mem.setRefBarrier(ov, 8 * end, key);
+			return;
+		}
+		var nv = Mem.alloc(n == 0 ? 4 : 2 * n, T_OVERFLOW, K_PARR);
 		ov = Mem.getRef(Mem.addr(o), 0);
 		for (k in 0...n)
 			Mem.setRefBarrier(nv, 8 * k, Mem.getRefAt(Mem.addr(ov), 0, k));
@@ -333,6 +348,9 @@ class Dyn {
 		if (!f.isNull()) storeSlot(o, fSlot(f), fKind(f), v) else overflowSet(o, fid, v);
 	}
 
+	// closOfSig's cache of (signature + 1, key address) entries, by signature
+	@:hxmc.bss(32768) static var sigHits:Ptr;
+
 	// the signature of a closure, or -1
 	@:hxmc.unsafe(gc) static function closureSig(c:Dynamic):Int {
 		if (Str.isNull(c) || tindex(c) < T_FIRST) return -1;
@@ -350,9 +368,21 @@ class Dyn {
 	// conversion: an argument it takes as a word, given a reference; a
 	// result it returns as a reference, read as a word. A function of the
 	// program's types read where it is generic: Array<Lexer->T>'s elements)
+	// Every read of a closure from an Array<T -> U> comes through here, so
+	// matches are cached (sigHits). The key is always a string literal
+	// (FnLower.coerce), which is allocated statically and never freed
+	// (nothing is unloaded), so the same address always means the same key.
 	@:hxmc.unsafe(gc) @:hxmc.host("hx_clos_of_sig") static function closOfSig(c:Dynamic, key:String):Dynamic {
 		var s = closureSig(c);
 		if (s < 0) return null;
+		// (an entry is the signature + 1 above bit 48, the key's address below:
+		// one word, so a racing writer leaves an old or a new entry, both whole;
+		// a signature or an address that does not fit is not cached)
+		var a = Mem.addr(key).toI64();
+		var cached = s < 0xFFFF && a >>> 48 == 0;
+		var hit = sigHits.add(8 * (s & 4095));
+		var entry = ((s + 1 : I64) << 48) | a;
+		if (cached && Atomic.load64(hit) == entry) return c;
 		var k = Mem.getPtr(Mem.sym("rt_sig_keys"), 8 * s);
 		var n = key.length;
 		var ret = false;
@@ -361,7 +391,9 @@ class Dyn {
 			if (x == "_".code) ret = true;
 			if (x != y && !(ret ? x == "p".code && y == "t".code : x == "t".code && y == "p".code)) return null;
 		}
-		return Mem.getU8At(k, 0, n) == 0 ? c : null;
+		if (Mem.getU8At(k, 0, n) != 0) return null;
+		if (cached) Atomic.store64(hit, entry);
+		return c;
 	}
 
 	// the argument count of signature s: the characters of its key before '_'
@@ -756,6 +788,12 @@ class Dyn {
 			if (ta == T_BOXINT || ta == T_BOXBOOL) return TypeView.int(a) == TypeView.int(b);
 			if (isString(ta)) return Str.eqSlow(TypeView.string(a), TypeView.string(b));
 		}
+		// (two of the program's types, neither a closure: the boxes, strings and
+		// type objects below are the runtime's types, below T_FIRST)
+		if (ta >= T_FIRST && tb >= T_FIRST) {
+			var ka = TypeView.kind(ta), kb = TypeView.kind(tb);
+			if (ka != TK_CLOSURE && ka != TK_BOUND && kb != TK_CLOSURE && kb != TK_BOUND) return false;
+		}
 		if ((ta == T_BOXI64 || tb == T_BOXI64) && isI64(a) && isI64(b)) return unboxI64(a) == unboxI64(b);
 		if (isNum(a) && isNum(b)) return unboxFloat(a) == unboxFloat(b);
 		if (ta == T_BOXBOOL && tb == T_BOXBOOL) return TypeView.int(a) == TypeView.int(b);
@@ -1025,22 +1063,11 @@ class Dyn {
 	}
 
 	// an enum constructor's argument i, boxed
+	// (boxSlot's kinds: an I64 argument is its own kind, not a reference)
 	@:hxmc.unsafe(gc) static function ctorValue(v:Dynamic, ty:Ptr, i:Int):Dynamic {
-		var k = "p".code, s = i;
 		for (f in 0...nfields(ty))
-			if (ctorArg(field(ty, f)) == i) {
-				k = fKind(field(ty, f));
-				s = fSlot(field(ty, f));
-			}
-		return switch k {
-			case "i".code: (Mem.getI32(Mem.addr(v), 4 * s) : Dynamic);
-			case "b".code: (Mem.getI32(Mem.addr(v), 4 * s) != 0 : Dynamic);
-			case "f".code: (Mem.getF64(Mem.addr(v), 8 * s) : Dynamic);
-			case "t".code: Tagged.dyn(Mem.getI64(Mem.addr(v), 8 * s));
-			// (a compressed reference, @:hxmc.compact: s is its 4-byte index)
-			case "c".code: Mem.obj(GcCore.getC(Mem.addr(v), s));
-			case _: Mem.getRef(Mem.addr(v), 8 * s);
-		}
+			if (ctorArg(field(ty, f)) == i) return boxSlot(v, fSlot(field(ty, f)), fKind(field(ty, f)));
+		return Mem.getRef(Mem.addr(v), 8 * i);
 	}
 
 	// { a : 1, b : 2 }: the structure's own fields (its layout's, by name),
@@ -1062,7 +1089,8 @@ class Dyn {
 		// (read again after each value printed: printing allocates, and a
 		// toString may add fields)
 		var i = 0;
-		while (!Str.isNull(Mem.getRef(Mem.addr(o), 0)) && i + 1 < nslots(Mem.getRef(Mem.addr(o), 0))) {
+		while (!Str.isNull(Mem.getRef(Mem.addr(o), 0)) && i + 1 < nslots(Mem.getRef(Mem.addr(o), 0))
+			&& !Str.isNull(Mem.getRefAt(Mem.addr(Mem.getRef(Mem.addr(o), 0)), 0, i))) {
 			b.add(n++ == 0 ? " " : ", ");
 			var k:Int = Mem.getRefAt(Mem.addr(Mem.getRef(Mem.addr(o), 0)), 0, i);
 			b.add(Names.fidStr(k));
@@ -1387,6 +1415,7 @@ class Dyn {
 			var i = 0;
 			while (i + 1 < nslots(Mem.getRef(Mem.addr(o), 0))) {
 				var ov = Mem.getRef(Mem.addr(o), 0);
+				if (Str.isNull(Mem.getRefAt(Mem.addr(ov), 0, i))) break; // (overflowSet's room)
 				var k:Int = Mem.getRefAt(Mem.addr(ov), 0, i);
 				a.push(Names.fidStr(k));
 				i += 2;
@@ -1474,6 +1503,7 @@ class Dyn {
 		var i = overflowFind(o, fid(name));
 		if (i < 0) return false;
 		var n = nslots(Mem.getRef(Mem.addr(o), 0));
+		GcCore.shade(Mem.getPtr(Mem.addr(o), 0));
 		if (n <= 2) {
 			Mem.setRef(Mem.addr(o), 0, null);
 			return true;

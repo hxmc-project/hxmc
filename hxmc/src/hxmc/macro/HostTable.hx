@@ -347,7 +347,7 @@ class HostTable {
 		return [for (n in r) if (!weak.exists(n) && (abi.os == "windows" ? code.exists(n) : !MACHO_LINKER.contains(n))) n];
 	}
 
-	static final MACHO_LINKER = ["__dso_handle", "hxmc_tls_start", "hxmc_tls_base"];
+	static final MACHO_LINKER = ["__dso_handle", "hxmc_tls_start", "hxmc_tls_base", "hxmc_tls_slow"];
 
 	// a thread-local variable (Mach-O: its symbol names its descriptor in
 	// __thread_vars, DataGen.tbssGlobal)

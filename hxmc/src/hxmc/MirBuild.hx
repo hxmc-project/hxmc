@@ -86,6 +86,7 @@ class MirBuild extends MirWriter {
 	public static inline var STUB_CALL_ON_STACK = "hxmc_call_on_stack";
 	public static inline var STUB_ZERO = "hxmc_zero";
 	public static inline var STUB_FRAME = "hxmc_frame";
+	public static inline var STUB_STRIP = "hxmc_strip";
 	// (Mach-O with Objective-C: DataGen.objcCaught, for hxmc.rt.ObjCExceptions)
 	public static inline var STUB_LANDING = "hxmc_objc_landing";
 	public static inline var OBJC_CAUGHT = "hxmc_objc_caught";
@@ -133,6 +134,8 @@ class MirBuild extends MirWriter {
 
 	// the continuations of operations (OInfo.cont), by block id
 	var conts = new Map<Int, OInfo>();
+	// the string literals' addresses made (strEq: not null, of a known length)
+	var strLits = new Map<Int, String>();
 
 	// a reference a cold site's slow path reads back gets a phi in its
 	// continuation, which keeps the index of that reference (MIns.imm, from
@@ -356,6 +359,7 @@ class MirBuild extends MirWriter {
 	public function objects():MFunc {
 		f = new MFunc(p.funcSym(fn));
 		f.blocksHere = fn.blocksHere;
+		f.polls = fn.polled;
 		// (a parameter of type Void, a T->Void callback of a C<Void>: an i32, as a Void
 		// local is; WebAssembly has no value type for Void: corpus case VoidParam)
 		f.params = fn.args.mapToVector(a -> mty(a.ty) == Void ? I32 : mty(a.ty));
@@ -1193,7 +1197,12 @@ class MirBuild extends MirWriter {
 		return switch e {
 			case EInt(v): iconst(v);
 			case EF64(v): fconst(v);
-			case EStr(s): symAddr(p.strSym(s), 8);
+			case EStr(raw):
+				// (-D hxmc.paths: a frontend's strings too, which no typed AST made: helder's TypeScript)
+				var s = hxmc.ir.Lower.shown(raw);
+				var v = symAddr(p.strSym(s), 8);
+				strLits.set(v, s);
+				v;
 			case ENull(_): lconst(0, 0);
 			case ELocal(l): readLocal(l);
 			case EGlobal(g, _) if (p.p.globals[g].bss != null):
@@ -1260,6 +1269,7 @@ class MirBuild extends MirWriter {
 				c.sym = p.funcSym(g);
 				c.keepsFrame = keepsFrame(c.sym);
 				c.keepsStatics = !g.writesStatics;
+				c.kills = g.writes;
 				c.args = xs;
 				c.argTys = g.args.mapToVector(a -> mty(a.ty) == Void ? I32 : mty(a.ty));
 				var id = add(c);
@@ -1273,6 +1283,7 @@ class MirBuild extends MirWriter {
 				i.sig = sig;
 				var c = obj(VirtualCall, mty(sig.ret), i);
 				c.args = xs;
+				c.kills = p.e.dispatchWrites(sel);
 				c.id;
 			case ECallClos(s, clos, args):
 				var c = ex(clos);
@@ -1682,6 +1693,11 @@ class MirBuild extends MirWriter {
 			case _:
 		}
 		if (hxmc.ir.FnLower.isIntrinsic(name)) return intrinsic(name, args);
+		switch [name, args.length == 2 ? args[1] : null] {
+			case ["hx_is", EType(t)] if (hxmc.ir.FnLower.basicRange(t) != null):
+				return isBasic(ex(args[0]), t);
+			case _:
+		}
 		var xs = exs(args);
 		return switch name {
 			case "String_length": strLen(nullCheck(xs[0]));
@@ -1764,8 +1780,9 @@ class MirBuild extends MirWriter {
 	// upper bits undefined); a call not declared @:hxmc.fast runs in a safe
 	// region (one GC point: the references live across it are in their
 	// shadow-stack slots before rt_blocking_enter; rt_blocking_restore ends
-	// it unless it was nested in another). WebAssembly has one
-	// thread: no safe region.
+	// it unless it was nested in another). WebAssembly has one thread: no
+	// safe region. (One declared @:hxmc.fast(gc) stays in the running state,
+	// its thread marked by FnLower.inRegion.)
 	function cCall(name:String, sig:hxmc.ir.CInterop.CSig, xs:Vector<Int>, ret:Ty):Int {
 		var va = hxmc.ir.FnLower.C_VARIADIC.get(name);
 		// (@:hxmc.indirect: the function's address comes first)
@@ -1922,7 +1939,7 @@ class MirBuild extends MirWriter {
 				// (at its C alignment: Win64 passes __m128 and a struct with one in it
 				// as the address of a 16-byte aligned copy)
 				var al = l.align > 8 ? l.align : 8;
-				var copy = stackAddr(f.slot((l.size + 7) & ~7, al));
+				var copy = exposedSlot((l.size + 7) & ~7, al);
 				copyBytes(copy, v, l.size);
 				args.push(copy);
 				sizes.push(8);
@@ -2015,7 +2032,7 @@ class MirBuild extends MirWriter {
 						case CStruct(c): c;
 						case _: null;
 					};
-					var s = stackAddr(f.slot((hxmc.ir.CInterop.layout(c).size + 7) & ~7, 8));
+					var s = exposedSlot((hxmc.ir.CInterop.layout(c).size + 7) & ~7, 8);
 					for (j in 0...parts.length) {
 						var v = ps[p.at + j];
 						if (parts[j].float && parts[j].size == 4) store(4, s, parts[j].off, special("freg_to_f32bits", vector(v), I32))
@@ -2056,7 +2073,9 @@ class MirBuild extends MirWriter {
 	function cStructRet(c:core.TType.TClass):{addr:Int, ret:CAbi.CRet} {
 		var l = hxmc.ir.CInterop.layout(c);
 		// (the registers' words are stored whole: the slot is rounded up to them)
-		var addr = stackAddr(f.slot((l.size + 7) & ~7, l.align > 8 ? l.align : 8));
+		// (exposed in registers too: the slot is the struct value, whose address
+		// C may get later)
+		var addr = exposedSlot((l.size + 7) & ~7, l.align > 8 ? l.align : 8);
 		return {addr: addr, ret: CAbi.ret(abi, c)};
 	}
 
@@ -2323,22 +2342,34 @@ class MirBuild extends MirWriter {
 				case _: throw new Unsupported("unknown intrinsic " + name);
 			}
 		}
-		inline function ld(ty:MTy, size:Int, signed:Bool):Int {
+		inline function ld(ty:MTy, size:Int, signed:Bool, cls:Int = -1):Int {
 			var p = ex(args[0]);
 			var m = memAt(args[1]);
-			return loadM(rawCls(), ty, size, p, m.disp, signed, m.index, 1);
+			return loadM(cls < 0 ? rawCls() : cls, ty, size, p, m.disp, signed, m.index, 1);
 		}
-		inline function st(size:Int, v:Int, p:Int, m:{disp:Int, index:Int}):Int {
-			storeM(rawCls(), size, p, m.disp, v, m.index, 1);
+		inline function st(size:Int, v:Int, p:Int, m:{disp:Int, index:Int}, cls:Int = -1):Int {
+			storeM(cls < 0 ? rawCls() : cls, size, p, m.disp, v, m.index, 1);
 			return iconst(0);
 		}
-		inline function ldAt(ty:MTy, size:Int):Int {
-			var m = memAtIndexed(ex(args[0]), args[1], args[2], size);
-			return loadM(rawCls(), ty, size, m.base, m.disp, false, m.index, size);
+		// (an object field: its offset's bucket, Opt.MFieldAt, where the
+		// offset is a literal, else any memory; an array element: Opt.MElem)
+		inline function fieldCls():Int
+			return switch args[1] {
+				case EInt(v): Opt.MFieldAt + ((v >> 3) & 7);
+				case _: Opt.MOther;
+			};
+		inline function stCls(size:Int, cls:Int):Int {
+			var p = ex(args[0]);
+			var m = memAt(args[1]);
+			return st(size, ex(args[2]), p, m, cls);
 		}
-		inline function stAt(size:Int):Int {
+		inline function ldAt(ty:MTy, size:Int, cls:Int = -1):Int {
 			var m = memAtIndexed(ex(args[0]), args[1], args[2], size);
-			storeM(rawCls(), size, m.base, m.disp, ex(args[3]), m.index, size);
+			return loadM(cls < 0 ? rawCls() : cls, ty, size, m.base, m.disp, false, m.index, size);
+		}
+		inline function stAt(size:Int, cls:Int = -1):Int {
+			var m = memAtIndexed(ex(args[0]), args[1], args[2], size);
+			storeM(cls < 0 ? rawCls() : cls, size, m.base, m.disp, ex(args[3]), m.index, size);
 			return iconst(0);
 		}
 		return switch short {
@@ -2361,9 +2392,9 @@ class MirBuild extends MirWriter {
 			case "arm": iconst(abi.arm ? 1 : 0);
 			case "target": iconst(targetCode(abi));
 			case "platform": iconst(abi.platformCode());
-			case "stack": stackAddr(f.slot(intLiteral(args[0], "Mem.stack"), 16));
+			case "stack": exposedSlot(intLiteral(args[0], "Mem.stack"), 16);
 			// (a struct value's memory: FnLower.newSlot)
-			case "structSlot": stackAddr(f.slot((intLiteral(args[0], "a struct slot") + 7) & ~7, intLiteral(args[1], "a struct slot")));
+			case "structSlot": exposedSlot((intLiteral(args[0], "a struct slot") + 7) & ~7, intLiteral(args[1], "a struct slot"));
 			case "ult": cmp(CULt, ex(args[0]), ex(args[1]));
 			// (a span's element check: Opt.condProp drops it where a loop proves it)
 			case "spanUlt": marked(cmp(CULt, ex(args[0]), ex(args[1])), MIns.SPAN_CHECK);
@@ -2389,6 +2420,22 @@ class MirBuild extends MirWriter {
 			case "getI64" | "getPtr" | "getRef": ld(I64, 8, false);
 			case "getF64": ld(F64, 8, false);
 			case "getF32": special("f32_to_f64", vector(ld(I32, 4, false)), F64);
+			case "fieldI32": ld(I32, 4, false, fieldCls());
+			case "fieldI64" | "fieldPtr": ld(I64, 8, false, fieldCls());
+			case "fieldF64": ld(F64, 8, false, fieldCls());
+			case "setFieldI32": stCls(4, fieldCls());
+			case "setFieldI64" | "setFieldPtr" | "setFieldF64": stCls(8, fieldCls());
+			case "elemI32": ld(I32, 4, false, Opt.MElem);
+			case "elemI64" | "elemPtr": ld(I64, 8, false, Opt.MElem);
+			case "setElemI32": stCls(4, Opt.MElem);
+			case "setElemI64" | "setElemPtr": stCls(8, Opt.MElem);
+			case "elemI32At": ldAt(I32, 4, Opt.MElem);
+			case "elemI64At": ldAt(I64, 8, Opt.MElem);
+			case "setElemI32At": stAt(4, Opt.MElem);
+			case "setElemI64At": stAt(8, Opt.MElem);
+			case "constU8": ld(I32, 1, false, Opt.MConst);
+			case "constI32": ld(I32, 4, false, Opt.MConst);
+			case "constI64" | "constPtr": ld(I64, 8, false, Opt.MConst);
 			case "setI8" | "setI16" | "setI32" | "setI64" | "setPtr" | "setRef" | "setF64":
 				var p = ex(args[0]);
 				var m = memAt(args[1]);
@@ -2459,6 +2506,8 @@ class MirBuild extends MirWriter {
 				iconst(0);
 			case "frame":
 				abi.framePointers ? call(STUB_FRAME, vector(), I64) : lconst32(0);
+			case "strip":
+				abi.arm ? call(STUB_STRIP, exs(args), I64) : ex(args[0]);
 			case _: throw new Unsupported("unknown intrinsic " + name);
 		}
 	}
@@ -2470,6 +2519,43 @@ class MirBuild extends MirWriter {
 	function strType(s:Int):Int
 		return loadM(Opt.MConst, I32, 2, s, Abi.HDR_TINDEX);
 
+	// hx_is(v, t) of a basic type (FnLower.basicRange: Std.isOfType,
+	// Std.downcast, cast, a catch's test) inline: null is none, else the type
+	// index compared as Dyn.isOf compares it; an Int's test of a Float's box
+	// (a whole value within Int's range is an Int), on a cold path
+	function isBasic(v:Int, t:TypeRef):Int {
+		var range = hxmc.ir.FnLower.basicRange(t);
+		var r = newVar(I32);
+		writeVar(r, cur, iconst(0));
+		var nn = newBlock(), join = newBlock();
+		br(cmp(CNe, v, lconst(0, 0)), nn, join);
+		seal(nn);
+		cur = nn;
+		if (hxmc.ir.Lower.verifyTags) verifyAddr(v);
+		var ti = loadM(Opt.MConst, I32, 2, v, Abi.HDR_TINDEX);
+		var lo = range[0], n = range[1] - range[0];
+		writeVar(r, cur, n == 0 ? cmp(CEq, ti, iconst(lo)) : cmp(CULe, op2(Sub, I32, ti, iconst(lo)), iconst(n)));
+		if (t.match(TRBuiltin("Int"))) {
+			var slow = newBlock();
+			slow.cold = true;
+			br(cmp(CEq, ti, iconst(Abi.T_BOXFLOAT)), slow, join);
+			seal(slow);
+			cur = slow;
+			// (in range, the truncation converted back: NaN, the infinities
+			// and fractions are not; -0 is)
+			var f = loadM(Opt.MConst, F64, 8, v, 0);
+			var conv = newBlock();
+			br(cmp(FLt, op1(FAbs, F64, f), fconst(2147483648.0)), conv, join);
+			seal(conv);
+			cur = conv;
+			writeVar(r, cur, cmp(FEq, op1(I2F, F64, op1(F2I, I64, f)), f));
+		}
+		jmp(join);
+		seal(join);
+		cur = join;
+		return readVar(r, cur);
+	}
+
 	// the type of NativeArray storage of element kind k (hxmc.rt.Types.naType)
 	public static function naType(k:Int):Int
 		return Abi.T_NATIVE_ARRAY - k;
@@ -2477,18 +2563,22 @@ class MirBuild extends MirWriter {
 	function strEq(a:Int, b:Int):Int {
 		var r = newVar(I32);
 		writeVar(r, cur, iconst(1));
-		var ne = newBlock(), c2 = newBlock(), c3 = newBlock(), slow = newBlock(), join = newBlock();
+		var ne = newBlock(), slow = newBlock(), join = newBlock();
 		br(cmp(CEq, a, b), join, ne);
 		seal(ne);
 		cur = ne;
 		writeVar(r, cur, iconst(0));
-		br(cmp(CEq, a, lconst(0, 0)), join, c2);
-		seal(c2);
-		cur = c2;
-		br(cmp(CEq, b, lconst(0, 0)), join, c3);
-		seal(c3);
-		cur = c3;
-		br(cmp(CEq, strLen(a), strLen(b)), slow, join);
+		// (a literal is not null, and its length is known)
+		for (x in [a, b])
+			if (!strLits.exists(x)) {
+				var c = newBlock();
+				br(cmp(CEq, x, lconst(0, 0)), join, c);
+				seal(c);
+				cur = c;
+			}
+		inline function len(x:Int):Int
+			return strLits.exists(x) ? iconst(strLits.get(x).length) : strLen(x);
+		br(cmp(CEq, len(a), len(b)), slow, join);
 		seal(slow);
 		cur = slow;
 		writeVar(r, cur, call("hx_str_eq_slow", vector(a, b), I32));

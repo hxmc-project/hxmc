@@ -12,7 +12,7 @@ hxmc turns the typed program into machine code or WebAssembly with its own
 code generator and linkers.
 
 ```
-typed AST --(ir.Lower)--> hxmc IR --(ir.Reach)--> --(Prep: ir.Facts)--> --(MirBuild)--> object-level Mir --(Inline, Escape, Sroa, Opt, Frames)--> --(MemLower)--> Mir (SSA) --(Fold, DivConst)-->
+typed AST --(ir.Lower)--> hxmc IR --(ir.Reach)--> --(Prep: ir.Facts)--> --(MirBuild)--> object-level Mir --(Inline, Escape, Sroa, LoopVersion, Opt, Frames)--> --(MemLower)--> Mir (SSA) --(Fold, DivConst)-->
     --(x64|a64 Isel)--> LIR --(Regalloc, Emit)--> Obj (per module, cached) | --(wasm/WasmGen)--> wasm
     --(DataGen: tables, strings)--> Obj --(Link: ELF | LinkPE | LinkMachO | LinkWasm)--> executable
 ```
@@ -27,8 +27,9 @@ typed AST --(ir.Lower)--> hxmc IR --(ir.Reach)--> --(Prep: ir.Facts)--> --(MirBu
 | `ir/Facts.hx`, `Prep.hx` | program-wide facts: names, layouts, type indices, field ids, no-GC functions, GC points |
 | `UpToDate.hx`, `Fingerprint.hx` | rebuilds: the whole build skipped when nothing changed, objects reused by fingerprint |
 | `Mir.hx`, `MirWriter.hx`, `MirBuild.hx`, `MemLower.hx` | the SSA IR at two levels. Object-level Mir has objects, fields, arrays, type tests, boxes, closures and virtual calls as operations. `MemLower` lowers it to memory-level Mir: layouts, allocation, barriers, inline caches, null tests, the shadow stack |
-| `Cfg.hx`, `Ssa.hx`, `Opt.hx`, `Inline.hx`, `Escape.hx`, `Sroa.hx`, `Frames.hx` | analyses and optimizations: inlining, escape analysis, scalar replacement, value numbering, store forwarding, LICM, dead code, barriers and frame slots nothing needs |
-| `LoopVersion.hx` | counted loops over Arrays they cannot change: a copy whose Array reads have no tests, entered when one test before the loop finds the arrays of the kind and long enough |
+| `Cfg.hx`, `Ssa.hx`, `Opt.hx`, `Inline.hx`, `Escape.hx`, `Sroa.hx`, `Frames.hx` | analyses and optimizations: inlining, escape analysis, scalar replacement, value numbering, store forwarding, LICM (behind a guard: the loop rotated), unswitching, dead code, barriers (by a dataflow of young objects) and frame slots nothing needs |
+| `Effects.hx` | what each object-level operation and call may write (memory classes) and whether it may collect, in one place; program functions' summaries (`Facts.findEffects`: their stores and their callees', to a fixed point; virtual calls by their selector's implementations) are on their calls (`MIns.kills`) |
+| `LoopVersion.hx` | counted loops over Arrays whose length and kind they cannot change: a copy whose Array reads, stores of numbers and span checks have no tests, entered when one test before the loop finds the arrays of the kind and long enough; and loops reading fields or lengths of objects from before them, entered once they are found not null |
 | `Fold.hx`, `DivConst.hx` | allocation folding; division by constants |
 | `SimdOps.hx` | `hxmc.simd`'s vector operations by their WebAssembly opcodes: what Mir's `VOp` carries and every back end implements ([interop.md](interop.md#simd-vectors), [plans/simd.md](plans/simd.md)) |
 | `Lir.hx`, `IselBase.hx`, `Regalloc.hx`, `x64/`, `a64/` | instruction selection, linear-scan register allocation, encoders (checked against llvm-mc: `EncCheck`), emission |
@@ -179,11 +180,15 @@ The program's classes take their type indices in preorder (`Lower.finish`),
 so an instance of a class or of a subclass is one unsigned comparison of
 its type index against the class's span (`MemLower.instOf`; null is no
 instance). Catch clauses test so, and `Std.isOfType`, `Std.downcast` and
-`cast` of a class literal (`FnLower.instClass`); interfaces, extern
-classes (String, Array, Date, the boxes), the runtime's types and the
-code of Mir macros' bundles (`Lower.classSpans`: a later bundle's class
-may extend an earlier one's, outside its span) go through `hx_is`, which
-walks the superclasses.
+`cast` of a class literal (`FnLower.instClass`). Those of the basic types
+(Int, Float, Bool, String, Array, Date: `FnLower.basicRange`), catch
+clauses' included, compare the type index inline too (`MirBuild.isBasic`):
+a Float is a box of either number, a String either string type; an Int's
+test of a Float's box takes a whole value in Int's range on a cold path,
+as `hx_is` does. Interfaces, other extern classes, `Dynamic`, enums, the
+runtime's types and the code of Mir macros' bundles (`Lower.classSpans`: a
+later bundle's class may extend an earlier one's, outside its span) go
+through `hx_is`, which walks the superclasses.
 
 ### Compressed references
 
@@ -468,6 +473,96 @@ unless free memory holds the copy: [WebAssembly](#memory)).
   self-build peaked at its first major collection, 826 MB faulted in for
   348 MB live). The compilers are built with it. `RT_PREFAULT=0` turns it
   off.
+- **Parallel copying** (natively on Linux and macOS, x86-64 and arm64,
+  once a program has started a thread): a minor collection of a nursery
+  that held 1 MB or more, and every major collection, copy with as many
+  threads as there are processors, 8 at most (`RT_GC_THREADS`; 1: serially).
+  Each thread copies into its own 32 KB chunks of the old space; two
+  threads that reach the same object race for it with a compare-and-swap
+  of its header, and the loser waits for the winner's forwarding address
+  (`Gc.hx`, "parallel collections"). On arm64, whose memory model is weak,
+  this is ordered by the runtime's atomics, all sequentially consistent
+  (`ldar`, `stlr`, `ldaxr`/`stlxr`): the forwarding address is published by
+  a release store and read by an acquire load, and work moves between
+  threads under a lock. Not on Windows (no processor count there yet),
+  Android on arm64 or iOS (not run there), nor wasm32 (its own collector).
+  On an M4 Mac (4 performance and 6 efficiency cores, other jobs running):
+  helder's window on the HTML Standard (the perf lane), the longest pause
+  while loading 150 ms to 60-73 ms, its major collections of 200-650 MB
+  live 2-3 times as fast (61, 202, 264, 293 ms to 42, 94, 95, 103 ms); the
+  two after the page is laid out whole (720 MB live) 1.3-2 times (they
+  hold more large objects, each copied by one thread); the hxmc self-build
+  collects in 0.6 s rather than 1.4 s, the same wall time within noise, for
+  2.5 s more CPU time (idle copying threads spin). The corpus' `ParGcStress`
+  (threads sharing hubs every object refers to, arrays wider than a small
+  object, a major collection every few rounds) and `CompactParGc`, with
+  `RT_VERIFY=1`: `make check`'s lanes `ParGcStress x10 adaptive RT_VERIFY`
+  and `CompactParGc x10 adaptive RT_VERIFY`.
+- **Low latency** (`-D hxmc.gc=low-latency`, natively: Linux, macOS and
+  Windows, x86-64 and arm64; the plan and what is left:
+  [plans/low-latency-gc.md](plans/low-latency-gc.md)): the
+  old space's objects never move, and a major collection marks in slices
+  rather than copying in one pause (`hxmc.rt.Mark`). The region is pages
+  of 32 KB: a minor collection promotes into a span of free pages taken
+  whole (room for all it may copy: its copies stay contiguous, as its
+  scans need), a large object a thread allocates gets pages of its own,
+  and nothing moves after. A cycle starts after a minor collection
+  (the nursery empty) once the old space reaches its limit: the roots
+  marked grey. Each minor collection after it marks what it promoted
+  black (not scanned: a cycle ends), then the values the deletion
+  barrier kept, then grey objects: twice what it promoted, at most
+  `RT_SLICE_MS` (5 ms; what a capped slice owes stretches the next
+  one's cap, up to four times). An array of more than 4096 references
+  is scanned 4096 at a time, the clock read after each part, so a slice
+  keeps its cap however long the array. Once none is left, with the world
+  still stopped: the foreign peers the foreign side keeps now marked as
+  roots again (one it took back during the cycle is no edge the barrier
+  saw), the finalisers of what is unmarked queued and what they reach
+  marked, weak slots, native handles and foreign peers swept against the
+  marks (`Gc.collectedIn`, `survived`, `survivor`), and the pages with
+  nothing marked freed (each marked object made its pages live; no dead
+  object is visited). Past half again the limit a slice finishes the
+  cycle. `hxmc.NativeGc.majorSlice(budgetUs)` gives a cycle a slice of
+  the program's idle time (helder between frames), and starts one once
+  the old space holds half again what the last left live, or half its
+  limit; `collect(true)` finishes one whole. `RT_INCREMENTAL=0` marks
+  in one pause; `RT_OLD_FLOOR_MB` (64, both collectors) is the least
+  limit (tests: cycles more often). `RT_CENSUS` (`-D hxmc.census`)
+  counts the objects the last cycle marked (`Mark.nextMarked`: the
+  region holds free pages and dead objects between them), and a core
+  dump holds the region up to its pages' high water. On Windows a
+  collection copies serially (no processor count there yet), which this
+  mode does not need. **wasm32-wasi** keeps its copying collector, and
+  the define is an error there: `rt/wasm/Gc.hx` is its own collector,
+  over linear memory that only grows (a free page could not go back to
+  the system: `memory.grow` has no inverse and there is no decommit),
+  with a shadow stack and one thread, whose major collection already
+  compacts in place; `NativeGc.majorSlice` returns 0 there.
+  The **deletion barrier** (snapshot at the beginning): every store of a
+  reference into an object that may be old, null included, tests
+  `rt_marking` after the store and, while it is set, calls
+  `hxmc_mark_slow` with the value it overwrote (`MemLower.markBarrier`);
+  the value is kept in a buffer threads take chunks of with an atomic
+  addition, which each slice empties. The runtime's own stores that drop
+  references shade what they drop (`GcCore.shade`, `shadeRange`: an
+  array's remove, pop, splice, cut and blit, `Reflect.deleteField`,
+  `AtomicObject`), and so does a read of a weak slot or of a foreign peer.
+  `RT_VERIFY=1` marks again from the roots at each cycle's end and stops
+  the program if anything reachable was not marked (`Mark.check`; the
+  barrier switched off, `IncrementalGc` fails it every run). The
+  corpus' `*Low` cases (the GC cases again with the mode),
+  `IncrementalGc` (threads dropping references every way while cycles
+  mark), `ForeignPeersLow` (peers taken back by the foreign side while a
+  cycle marks), and the lanes `IncrementalGcLow x10 256K RT_VERIFY` and
+  `ParGcStressLow x10 adaptive RT_VERIFY` (`make check`, and CI's test
+  job on each of the six machines: `Check --only ... --repeat 10`). Costs: the barrier, 10%
+  more code (the self-build's tool, 24.8 to 27.3 MB) and 1 to 4% more
+  time; pages that keep dead objects until they are free (the
+  self-build: 740 MB marked in 950 MB of pages, peak RSS 1.23 to 1.44 GB).
+  helder's window on the HTML Standard (the perf lane, an M4): the
+  longest pause 181-199 ms to 24 ms, the pauses of the interactions
+  400-422 ms to 43-49 ms all told, load to the first frame 6% longer,
+  peak RSS 10% more.
 - **Publication**: a store of a reference into an object, array or static
   is a release store (`MIns.release`), so a thread that reads the reference
   also sees the object's initialisation, as OCaml guarantees the reference
@@ -498,7 +593,8 @@ unless free memory holds the copy: [WebAssembly](#memory)).
   peers per collection (their toggles), and over the owned fields and boxes
   in the space collected; nothing without them.
 
-`RT_STATS=1` prints resizes and promotions; `RT_VERIFY=1` fills the free
+`RT_STATS=1` prints resizes and promotions, and each major collection's
+copy and what follows it in ms; `RT_VERIFY=1` fills the free
 nursery with a pattern so missed roots show at once, and ends the program
 at an allocation inside a safe region (every allocation takes the slow
 path then, which checks).
@@ -584,9 +680,12 @@ missing one.
 Haxe's default DCE keeps every field of a user class.
 `ir/Reach.hx` then keeps only what the program can run, a rapid type
 analysis over the IR before anything is compiled. From `main`, the exported
-functions and `@:keep` methods:
+functions (and the other entries C finds by name: Objective-C, COM, JNI)
+and `@:keep` methods:
 
 - a function is live when live code calls it or makes a closure of it;
+- a `@:hxmc.callback` is live when live code takes its address
+  (`Callback.addr`, or passes it to a typed binding);
 - a static initializer is live when live code uses a static it sets;
 - a method is live when live code instantiates its class (or a subclass)
   and either dispatches on its selector or can look its name up.
@@ -613,6 +712,12 @@ match; a closure capturing nothing is static data.
   register(...)` in a class nothing names) works there and not here; register
   in an `__init__`, which always runs, or use one of the class's statics.
   hxmc's own reachability, not the port: `porting.md` covers `haxe/src`.
+- **`Type.createEmptyInstance`**: once it is used, it can make each class
+  whose value live code has, so their methods are kept as an instance's. A
+  class live code only tests (`Std.isOfType`, `Std.downcast`, the test of a
+  receiver's class a dispatched call missing an argument makes for each
+  implementation's default) is no value: the test reads its type index, and
+  a class nothing makes keeps none of its methods.
 - **`Type.createInstance`**: once it is used, each class whose value live
   code can have keeps a constructor entry. A class without a constructor,
   or whose entry was dropped, fails as on Eval (`Instance constructor not
@@ -654,6 +759,18 @@ match; a closure capturing nothing is static data.
   makes it or uses its class value, and its `__init__` runs on its target
   only. A test of the target folds as the left side of `&&` and `||` too
   (`Mem.target() >= 9 && x`), so what the right side calls is not reached.
+
+  Typing meets more as well: a test of the target folds while lowering,
+  after the typer has typed both branches and loaded every module they
+  name. So hxmc's std puts Windows' system layer (`WinSys`, `WinNet`,
+  `WinRt`, `Win32`, `Winsock`, `ComKind`) behind
+  `#if (!hxmc.os || hxmc.os == "windows")`, each branch keeping its test of
+  `Platform.os()`: a build that names another target does not type them,
+  and the code is the same where `hxmc.os` is not defined. It is not when
+  no target is named, as a program typed once into an archive for every
+  native target is (the corpus), nor in the macro context: Eval's, and Mir
+  macros', whose bundles fold the host's tests while lowering. Objective-C's
+  kind (`ObjCKind`) is the native targets' and stays typed on each.
 
 Before it, DCE: hxmc's std is a user class path (`-cp bin/hxmc/std`, last so
 that its modules win), and Haxe's default DCE keeps the classes of user
@@ -752,6 +869,25 @@ range: the BytesData's indexing, a NativeArray's, which
 (`ReadOnlySpan.ofBytes`, whose element checks `-D hxmc.span-checks=0`
 drops), or the address in `@:hxmc.unsafe` code (`hxmc.unsafe.BytesPtr`).
 
+**Storage outside the heap.** A mapped file's Bytes (`hxmc.MappedFile`,
+[using.md](using.md#mapped-files)) has ordinary `T_BYTES` storage whose
+header and bytes live outside the heap. `Os.mapFile` reserves a page plus
+the file's size, keeps the first page anonymous and maps the file over the
+rest (`MAP_PRIVATE | MAP_FIXED`, read and write). Windows reserves 64 KB,
+commits its last page, then maps a `FILE_MAP_COPY` view after it, through
+`WinRt.mapFile`.
+`hxmc.rt.Bytes.external` writes the header in the last 8 bytes before the
+data. To the collector this is the image's static objects again: an address
+outside the nursery and the old space is never copied, scanned or counted,
+in minor and major collections, the parallel ones, the census and
+`objsize`. So the representation and every Bytes access stay the same, with
+no flag and no indirection. `BytesReadBench` builds to the same machine
+code with this change or without it. Nothing tracks whether such storage is
+still reachable, so it is never unmapped. A program with compressed
+references reads the file into the heap instead: its fields hold only
+addresses below 32 GB, and the heap takes that range (`PosixSys.fileMap`,
+`WinSys.fileMap`). The case `MappedBytes` checks all of this.
+
 ## Values of type parameters
 
 A value of a type parameter is a tagged 64-bit word (issue #127,
@@ -844,7 +980,11 @@ tag first, then through the box as Dynamic's conversions do.
   converts the result or the arguments as it calls (`Ir.anonAlternatives`,
   `MemLower.callAnon`); the slow path roots the references and words it
   passes in pushed slots (`hx_anon_call_slow_r`), since the runtime
-  allocates before it has read them all.
+  allocates before it has read them all. It boxes what it passes, which a
+  struct value is not: a function taking or returning one is read as the
+  field (a closure, or the class's method bound by `hx_anon_get_slow`, of
+  the method table's signature, without the result's address) and called
+  as a closure.
 - **The build checks** every function's final IR for a word reaching
   Dynamic, a number, a structure's field or the runtime's arguments without
   a conversion (`hxmc.ir.TagCheck`): a missed boundary fails the build,
@@ -987,6 +1127,38 @@ under `hxmc_idhash_lock`. `Map<SomeEnum, V>` is upstream's
 `EnumValueMap`, not an identity map. `ObjectMapGc` checks maps across
 collections; `make bench-micro WHICH=maps` measures them.
 
+### Maps and threads
+
+A map is not safe to use from several threads at once without a lock, as
+on other targets. What hxmc adds is that such a race fails where it happens,
+as Go's maps do, instead of damaging memory that something else uses
+later:
+
+- **Writes are marked.** `set`, `remove`, `clear` and `reserve` set the
+  map's `writing` field for their duration. A write that finds it set
+  throws `"concurrent map writes"`; a read (`get`, `exists`, `copy`,
+  `toString`, an iterator's `next`) that finds it set throws
+  `"concurrent map read and map write"`. The field is a plain one, not an
+  atomic: it catches most races, not all (two writes can both find it
+  clear).
+- **The arrays are never left.** The maps' arrays (`hxmc.rt.MapSlots`) are
+  read without testing each index, as the maps keep theirs in bounds. A
+  race can break that: a thread can read a table's arrays before a growth
+  and its counts after it. So each operation reads the arrays once, tests
+  that they are as large as its counts say before it probes, and tests
+  each entry the index names before reading it. Every probe loop stops
+  after visiting each slot once (an index without an empty slot is a
+  race's). Any of these throws `"concurrent map access"`.
+  `ObjectMap.update`, which has no GC point and holds
+  `hxmc_idhash_lock`, returns false instead and its caller throws.
+
+All three are Strings, as `"Null Access"` is. A map that threw one may
+be left in any state, and throws again. `MapRaces` (the corpus) races
+four threads on each kind of map. The tests cost about 1 ns an operation
+on a table in the cache (`make bench-micro WHICH=maps`: 8 to 25% of
+operations of 4 to 35 ns); the compiler building itself takes the same
+time, and 1% more memory at its peak (the field, in every map).
+
 ## Module cache
 
 The compilation server's HXB module cache, made durable
@@ -1115,10 +1287,30 @@ so their macros run again in the next interpreter: else a module whose
 build macro kept state there stays restored without it, and every later
 build that reads the state fails.
 
+**Init macros** run every build, after the macros' context's modules are
+installed (they are keyed without them). What they do is data the typing
+then sees (defines, class paths, global metadata, callbacks, the state of
+macro classes), so every program module's key holds one read standing for
+them (role 4): their calls in order and the content of the files of every
+module in the macros' context once they ran; the defines, files and
+environment they read are reads of the build. Their `onAfterInitMacros`
+callbacks count as part of them. Statics they write are no module's state.
+A nondeterministic call in them makes the key new (nothing restored), or
+the build again from nothing when it is in such a callback; init macros
+that change the macros' context's defines make the build write nothing.
+
+**`@:hxmc.memo`** on a macro class: its statics cache what its code
+computes, so they are not state (no module is typed again because another
+macro used them). The reads made while one of its frames is on the macro
+stack (files, environment, defines) and the modules looked up there
+(dependencies added under its frame) are added, at the capture, to every
+module whose macros used the class.
+
 **Not cached**: display requests, the server itself, several
-compilations, init macros, deprecated defines, HXB libraries and output,
-WASI. A callback registered outside a module's typing, or a macro setting
-a define, makes the build write nothing. A module whose types share a path
+compilations, deprecated defines, HXB libraries and output, WASI. A
+callback registered outside a module's typing (but an init macro's), or a
+macro setting a define (but an init macro), makes the build write
+nothing. A module whose types share a path
 (eval's `mbedtls.SslAuthmode`) is not kept.
 
 `make test-module-cache` checks that outputs are byte-identical with and
@@ -1169,8 +1361,13 @@ links into itself (`macro.Loader`), each function compiled for the
 interpreter the first time it is called (below), and the std's functions the
 compiler has alike (the same fingerprint, from the compiler's own table:
 `macro.HostTable`) run as its native code. Macro values are the compiler's
-own (`MacroApi.MacroNativeValues`). `-D hxmc.run=mir` runs
-`--interp`/`--run` programs the same way, with hxmc's semantics.
+own (`MacroApi.MacroNativeValues`). `-D hxmc.run=mir` (or `HXMC_RUN=mir`) runs
+`--interp`/`--run` programs the same way, with hxmc's semantics. The choice is
+made once a part's arguments are applied, hxml files included
+(`compiler.Args.processedArgsHook`, `HaxeMain.runEngine`): the part becomes a
+build for hxmc (`hxmc.interp` instead of `interp`, hxmc's std) that
+`MirRun.run` runs instead of writing. `Sys.programPath()` gives Eval's answer,
+the main file's full path (`hxmc.RunHost`).
 
 A native build of a program that has `hxmc.interp.MirMacros` (the
 compiler, `hxmc.HaxeMain`, and the tool) is a Mir host (`Options.mirHost`;
@@ -1398,8 +1595,13 @@ neko) fails one test, the static `Int` below. The differences from Eval:
   context's values back ([module cache](#module-cache), the compilation
   server).
 - Not available: `Context.getMacroStack`, macro arguments that are
-  functions, Eval's packages (`eval.*`, `mbedtls`); `Sys` in macros is
-  hxmc's.
+  functions, Eval's packages (`eval.*`, `mbedtls`). `Sys` in macros is
+  hxmc's, except where it has to behave like Eval's and goes through the
+  compiler instead (`hxmc.MacroHost`): the output streams, arguments,
+  `Sys.command` and `Sys.exit`. A macro also gets its own working directory,
+  as on Eval: `Sys.setCwd` changes it for `Sys.getCwd`, file paths and
+  processes, and leaves the compiler's alone. `sys.io.Process` uses the
+  compiler's process code, so it behaves exactly as on Eval.
 - A generation takes again the spare type entries (`MirHost.SPARE_TYPES`,
   2048), signatures and global slots of the earlier ones' whose facts are
   the same (`macro.Loader`: enums with their constructors, structures,
@@ -1584,9 +1786,14 @@ which defines `static`, `sys`, `utf16`, `target.unicode` and their
 `target.threaded` on the native targets and `target.atomics` everywhere,
 once the target is initialized and before init macros run. They are
 defines only. wasm32-wasi is not `target.threaded`: creating a thread
-throws there (`rt/wasm/Threads.hx`).
+throws there (`rt/wasm/Threads.hx`). When the build names its target,
+`hxmc.os` is its system: `linux` (Android too), `macos` (iOS and Mac
+Catalyst too), `windows` or `wasi` ([Reachability](#reachability)), and
+`hxmc.arch` its processor: `x86_64`, `arm64` or `wasm32`. A build that names
+no target defines neither, so `#if (hxmc.arch != "arm64")` and
+`#if (hxmc.arch != "x86_64")` both hold there and both branches are typed.
 
-The macro context's defines leave out `hxmc.target` and `hxmc.libc`, as
+The macro context's defines leave out `hxmc.target`, `hxmc.libc`, `hxmc.os` and `hxmc.arch`, as
 Haxe leaves the platforms' names out (`Common.macroDefinesHook`): the
 macro context's target is Eval, or the compiler's own with
 `-D hxmc.macros=mir`. A module typed there for a macro sees what it would
@@ -1659,10 +1866,13 @@ a stripped binary) and an empty `LC_DATA_IN_CODE`. Its fixups are chains
 the other Mach-O outputs keep `LC_DYLD_INFO_ONLY`'s opcodes, and `-D
 hxmc.fixup-chains[=0]` makes either the other.
 
-Every Mach-O output has `__unwind_info` beside `__eh_frame`, as ld64
-writes it of functions without a compact encoding: each function's entry
-names its FDE (DWARF mode), which the system's unwinder, the crash reporter
-and lldb read first. `-D hxmc.dsym` writes `<output>.dSYM` beside the
+Every Mach-O output has `__unwind_info`, as ld64 writes it, which the
+system's unwinder, the crash reporter and lldb read first: each function's
+compact encoding (arm64's frame mode, x86-64's rbp frame mode, frameless
+stubs; with Objective-C the personality and an LSDA entry), compressed
+pages, the common encodings shared. A function no encoding describes (an
+LLVM function's own CFI) names its FDE in `__eh_frame` (DWARF mode); the
+generated code needs none. `-D hxmc.dsym` writes `<output>.dSYM` beside the
 output, as dsymutil does: the output's UUID, its functions' symbol table
 and, with `-debug`, the DWARF sections; crash reports are symbolicated with
 it (atos, Xcode).
@@ -1833,17 +2043,44 @@ space's region"). Natively, large objects are copied like any other.
 
 **Frame pointers.** Every function keeps a frame record (x86-64: `push
 rbp; mov rbp, rsp`, rbp out of register allocation; arm64: x29/x30, always),
-so `perf record -g`, debuggers and `Mem.frame()` walk the stack.
+so `perf record -g`, debuggers and `Mem.frame()` walk the stack. Below
+the record, arm64 saves the callee-saved registers by pairs (x19/x20 ...
+d14/d15, both when either is used), as Mach-O's compact encodings describe
+them; Windows saves the used ones above the outgoing arguments, within its
+unwind codes' reach.
 `-D hxmc.frame-pointers=0` drops them on
 x86-64.
 
 **Unwind tables** are always written (`Unwind.hx`), from the frame records
 the emitters keep (`Obj.FuncRec`): ELF `.eh_frame` with `.eh_frame_hdr`,
-Mach-O `__eh_frame` (no `__unwind_info`), Windows `.pdata`/`.xdata` for
+Mach-O `__unwind_info`'s compact encodings (`__eh_frame` for the
+functions none describes), Windows `.pdata`/`.xdata` for
 x86-64 and arm64. A function's frame is the same at every instruction of
 its body: outgoing arguments are part of it and nothing allocates on the
 stack dynamically. `hxmc_call_on_stack`, the main thread's stack switch,
 runs on its frame pointer, which unwinders follow back.
+
+**Return addresses** are signed with pointer authentication (Armv8.3)
+in the functions whose frame holds memory C or raw stores write: a
+`Mem.stack` area, a struct value's slot, a C struct passed by copy or
+returned through memory (`MirWriter.exposedSlot`; an inlined callee's
+slots count in its caller, and a slot the optimizer removes does not).
+Safe code writes no frame memory by address; an overflow of such a slot
+runs up the frame into the function's own saved x30 first, and the
+function's return then faults instead of jumping where the overwrite
+points. The prologue starts with `paciasp` (Windows: `pacibsp`, the key
+its unwind codes name), the epilogue's `ldp x29, x30` is followed by
+`autiasp` (`autibsp`): hint instructions, no-ops on cores before Armv8.3,
+so one binary runs everywhere. The unwind tables describe it
+(`DW_CFA_AARCH64_negate_ra_state`, Windows' `pac_sign_lr`) and
+`Mem.strip` drops the signature from a frame record's return address
+(`Stacks.retOf`: `xpaclri` in the stub `hxmc_strip`, as the signature
+starts at the address space's size, 39 bits on most Android kernels).
+On by default for arm64 on Linux, Android and Windows; not on Apple's
+platforms, which run arm64 processes with the keys off (only arm64e
+signs); `-D hxmc.pac=0` turns it off. The C libraries the runtime links
+(mbedtls, libuv) are built with `-mbranch-protection=pac-ret`
+(`hxmc/deps/deps.sh`).
 
 **Source lines** flow from the typed AST: `SPos` statements
 (`FnLower.stmt`), `MIns.pos` (an inlined copy takes its call's position),
@@ -1916,6 +2153,7 @@ turns the optimizer off.
 | `hxmc.compact=0` | | yes | no compressed references: `@:hxmc.compact` changes nothing |
 | `hxmc.inline=<flat>,<loop>,<runtime>,<IR nodes>,<depth>` | | yes | inlining limits (16,48,3,40,2; wasm 4,16,3,40,2); an empty field keeps its default |
 | `hxmc.frame-pointers=0` | | yes | x86-64: no frame pointers |
+| `hxmc.pac=0` | | yes | arm64: no signed return addresses ([Return addresses](#return-addresses)) |
 | `hxmc.symbols` | `HXMC_SYMBOLS` | yes | a symbol table |
 | `hxmc.checked` | | yes | a diagnostic build: checks on, no Mir optimizations ([using.md](using.md#options); the std reads it) |
 | `hxmc.llvm[=O1\|O2\|O3\|Os]` | `HXMC_LLVM` | yes | (experimental) the functions LLVM takes compiled by clang ([plans/llvm.md](plans/llvm.md)) |

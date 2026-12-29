@@ -16,6 +16,16 @@ class Options {
 	// the same in the bundle's MinimumOSVersion), 15.0 and the floor; as
 	// LinkMachO writes it
 	public var iosMinos = LinkMachO.IOS_MIN;
+	// -D hxmc.macos-min-version=<major.minor>: the oldest macOS a macOS output
+	// runs on (LC_BUILD_VERSION's minimum); 0: the floor, 11.0 on arm64 and
+	// 10.15 on x86-64 (LinkMachO.macosMin)
+	public var macosMinos = 0;
+
+	// the oldest version of its platform an Apple output runs on, as
+	// LC_BUILD_VERSION writes it (major << 16 | minor << 8): what
+	// hxmc.Platform.supports and @:hxmc.available are checked against
+	public function minos(abi:Abi):Int
+		return abi.uikit() ? iosMinos : macosMinos != 0 ? macosMinos : LinkMachO.macosMin(abi.arm);
 	// -D hxmc.ios-sdk-version=<major.minor>: the SDK an iOS or Mac Catalyst
 	// output declares it was built against (LC_BUILD_VERSION's sdk,
 	// LinkMachO.sdk; the packager's Info.plist names the same), 26.0 by
@@ -80,6 +90,30 @@ class Options {
 	static final VARS = ["hxmc.stats", "hxmc.dump", "hxmc.reach-why", "hxmc.symbols", "hxmc.module-cache-log"];
 
 	// the variable of a flag (HXMC_STATS for hxmc.stats), or null
+	// -D hxmc.paths' pairs (dir=label, by commas), the longest dir first: a
+	// relative dir is the working directory's too, an absolute one under it
+	// relative too, and each with either separator (a class path may be
+	// given any of these ways)
+	public static function parsePaths(v:String):Array<{dir:String, label:String}> {
+		var out = [];
+		for (pair in v.split(",")) {
+			var eq = pair.lastIndexOf("=");
+			if (eq <= 0 || eq == pair.length - 1) throw "hxmc: -D hxmc.paths=" + v + ": <dir>=<label>, by commas";
+			var dir = haxe.io.Path.removeTrailingSlashes(pair.substr(0, eq)), label = pair.substr(eq + 1);
+			var dirs = [dir];
+			var cwd = haxe.io.Path.removeTrailingSlashes(Sys.getCwd());
+			if (!haxe.io.Path.isAbsolute(dir)) dirs.push(haxe.io.Path.removeTrailingSlashes(sys.FileSystem.absolutePath(dir)));
+			else if (StringTools.startsWith(dir, cwd + "/")) dirs.push(dir.substr(cwd.length + 1));
+			// (Windows: a path written with either separator)
+			for (d in dirs.copy())
+				for (other in [d.split("\\").join("/"), d.split("/").join("\\")])
+					if (!dirs.contains(other)) dirs.push(other);
+			for (d in dirs) out.push({dir: d, label: label});
+		}
+		out.sort((a, b) -> b.dir.length - a.dir.length);
+		return out;
+	}
+
 	public static function flagVar(name:String):Null<String> {
 		inline function has(p:String)
 			return StringTools.startsWith(name, p);
@@ -106,7 +140,7 @@ class Options {
 	// key; Driver.toolKey: Options.codeKey). (hxmc.checked: the define only, the
 	// std reads it too)
 	public static final FLAGS = [
-		"hxmc.opt", "hxmc.frame-pointers", "hxmc.symbols", "hxmc.inline", "hxmc.checked", "hxmc.compact",
+		"hxmc.opt", "hxmc.frame-pointers", "hxmc.pac", "hxmc.symbols", "hxmc.inline", "hxmc.checked", "hxmc.compact",
 		// (experimental) the LLVM back end's (Options.llvm)
 		"hxmc.llvm", "hxmc.llvm-rt", "hxmc.llvm-cpu", "hxmc.llvm-tbaa", "hxmc.llvm-whole", "hxmc.llvm-consts", "hxmc.llvm-release", "hxmc.llvm-flags", "hxmc.llvm-clang", "hxmc.llvm-pgo", "hxmc.llvm-inline"
 	];
@@ -146,6 +180,10 @@ class Options {
 	// accesses out of bounds throw, or read the default and write nothing
 	// (default: not tested; hxmc.ir.Lower.bounds)
 	public var bounds = hxmc.ir.Lower.BOUNDS_UNCHECKED;
+	// -D hxmc.paths=<dir>=<label>,...: the program's strings name a source
+	// under dir as label/... (hxmc.ir.Lower.shown): a program built here and
+	// published shows no one where it was built
+	public var paths:Array<{dir:String, label:String}> = [];
 	// -D hxmc.null-checks=0|1: references tested against null before they
 	// are dereferenced (hxmc.ir.Lower.nullChecks); default: on WebAssembly,
 	// whose null accesses neither fault nor throw, off natively, where the
@@ -164,6 +202,8 @@ class Options {
 	// profilers and debuggers walk the stack by frame pointer: the default;
 	// -D hxmc.frame-pointers=0 off (arm64 always has them: Abi)
 	public var framePointers = true;
+	// -D hxmc.pac=0: no pointer authentication of return addresses (Abi.pac)
+	public var pac = true;
 	// -debug (or -D hxmc.lines alone): source lines (DWARF .debug_line and
 	// .debug_info on ELF and Mach-O) from the typed AST's positions
 	// (hxmc.ir.Ir.Stmt.SPos)
@@ -175,6 +215,10 @@ class Options {
 	// -D hxmc.stacks: the table, and the stacks recorded and reported (an
 	// uncaught exception's), whether or not the program reads stacks
 	public var stacksAlways = false;
+	// -D hxmc.safepoints=1: a poll at each loop's head and each calling function's entry, where
+	// a collection another thread asked for comes in (hxmc.ir.Safepoints; not on WebAssembly);
+	// 0: none; not defined (null): when the program starts threads
+	public var safepoints:Null<Bool> = null;
 	// a program that loads code for the Mir interpreter (Main: a compiler with
 	// Mir macros and --run, Mem.mirHost): the pools and the host table its
 	// code loaded crosses into native code through, spare type and signature
@@ -294,6 +338,19 @@ class Options {
 			: "make rt";
 	}
 
+	// -D hxmc.<platform>-min-version's value (null: unset) as LC_BUILD_VERSION
+	// writes it, at least floor
+	public static function minVersion(platform:String, v:Null<String>, floor:Int):Null<Int> {
+		if (v == null) return null;
+		var r = ~/^([0-9]+)\.([0-9]+)$/;
+		var n = r.match(v) && Std.parseInt(r.matched(2)) <= 255 ? (Std.parseInt(r.matched(1)) << 16) | (Std.parseInt(r.matched(2)) << 8) : -1;
+		if (n < floor) {
+			var name = platform == "ios" ? "iOS" : "macOS";
+			throw 'hxmc: $name: -D hxmc.$platform-min-version=$v: major.minor, ${floor >> 16}.${(floor >> 8) & 0xff} or later';
+		}
+		return n;
+	}
+
 	public static function read(com:context.Common.CommonContext):Options {
 		var o = new Options();
 		inline function def(k:String):Null<String>
@@ -311,13 +368,11 @@ class Options {
 		if (ex != null)
 			for (n in ex.split(","))
 				if (StringTools.trim(n) != "") o.exports.push(StringTools.trim(n));
-		var min = def("hxmc.ios_min_version");
-		if (min != null) {
-			var v = ~/^([0-9]+)\.([0-9]+)$/;
-			if (!v.match(min) || Std.parseInt(v.matched(1)) < 15 || Std.parseInt(v.matched(2)) > 255)
-				throw "hxmc: iOS: -D hxmc.ios-min-version=" + min + ": major.minor, 15.0 or later";
-			o.iosMinos = (Std.parseInt(v.matched(1)) << 16) | (Std.parseInt(v.matched(2)) << 8);
-		}
+		var min = minVersion("ios", def("hxmc.ios_min_version"), LinkMachO.IOS_MIN);
+		if (min != null) o.iosMinos = min;
+		var arm = Abi.get(o.target).arm;
+		var min = minVersion("macos", def("hxmc.macos_min_version"), LinkMachO.macosMin(arm));
+		if (min != null) o.macosMinos = min;
 		o.dsym = def("hxmc.dsym") != null;
 		var chains = def("hxmc.fixup_chains");
 		if (chains != null) o.fixupChains = chains != "0" && chains != "false";
@@ -346,6 +401,8 @@ class Options {
 			o.wasmMemoryMaxMb = v;
 		}
 		o.libc = def("hxmc.libc");
+		var ps = def("hxmc.paths");
+		if (ps != null) o.paths = parsePaths(ps);
 		var oob = def("hxmc.native_array_outofbounds"); // (-D turns the dashes into underscores)
 		if (oob != null) o.bounds = switch oob {
 			case "throws": hxmc.ir.Lower.BOUNDS_THROWS;
@@ -387,9 +444,17 @@ class Options {
 			case _: throw "hxmc: -D hxmc.span-checks=" + sc + ": 0 or 1";
 		}
 		o.framePointers = on("hxmc.frame-pointers", true, com.defines);
+		o.pac = on("hxmc.pac", true, com.defines);
 		o.debugLines = def("debug") != null || def("hxmc.lines") != null;
 		o.stacks = def("hxmc.no_stacks") == null;
 		o.stacksAlways = o.stacks && def("hxmc.stacks") != null;
+		var sp = def("hxmc.safepoints");
+		o.safepoints = switch sp {
+			case null: null;
+			case "0": false;
+			case "1": true;
+			case _: throw "hxmc: -D hxmc.safepoints=" + sp + ": 0 or 1 (not defined: when the program starts threads)";
+		}
 		o.interp = def("hxmc.interp");
 		for (n in FLAGS) {
 			var v = flag(n, com.defines);

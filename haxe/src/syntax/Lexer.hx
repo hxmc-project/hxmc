@@ -68,24 +68,33 @@ class LexerError {
 @:structInit class LexerFile {
 	public var lfile:String;
 	public var lline:Int;
-	public var lmaxline:Int;
 	public var llines:Array<{offset:Int, line:Int}>;
-	public var lalines:haxe.ds.Vector<{offset:Int, line:Int}>;
-	public var llast:Int;
+	/* the line table built from [llines], with the [lline] it was built for */
+	public final lcache:haxe.atomic.AtomicObject<LineCache>;
+	/* the index of the line of the last lookup, a hint */
 	public var llastindex:Int;
 
-	public inline function new(lfile:String, lline:Int, lmaxline:Int, llines:Array<{offset:Int, line:Int}>,
-			lalines:haxe.ds.Vector<{offset:Int, line:Int}>, llast:Int, llastindex:Int) {
+	public inline function new(lfile:String, lline:Int, llines:Array<{offset:Int, line:Int}>, lcache:haxe.atomic.AtomicObject<LineCache>,
+			llastindex:Int) {
 		this.lfile = lfile;
 		this.lline = lline;
-		this.lmaxline = lmaxline;
 		this.llines = llines;
-		this.lalines = lalines;
-		this.llast = llast;
+		this.lcache = lcache;
 		this.llastindex = llastindex;
 	}
 
-	public inline function clone():LexerFile return new LexerFile(lfile, lline, lmaxline, llines, lalines, llast, llastindex);
+	public inline function clone():LexerFile return new LexerFile(lfile, lline, llines, lcache, llastindex);
+}
+
+// port: the `int * (int * int) array` of LexerFile.lcache
+class LineCache {
+	public final maxline:Int;
+	public final lines:haxe.ds.Vector<{offset:Int, line:Int}>;
+
+	public function new(maxline:Int, lines:haxe.ds.Vector<{offset:Int, line:Int}>) {
+		this.maxline = maxline;
+		this.lines = lines;
+	}
 }
 
 @:structInit class LexerContext {
@@ -111,10 +120,8 @@ class Lexer {
 	public static function makeFile(file:String):LexerFile return {
 		lfile: file,
 		lline: 1,
-		lmaxline: 1,
 		llines: [{offset: 0, line: 1}],
-		lalines: Vector.fromArrayCopy([{offset: 0, line: 1}]),
-		llast: 0x7FFFFFFF,
+		lcache: new haxe.atomic.AtomicObject(new LineCache(1, Vector.fromArrayCopy([{offset: 0, line: 1}]))),
 		llastindex: 0
 	};
 
@@ -140,10 +147,8 @@ class Lexer {
 	public static function copyFile(source:LexerFile):LexerFile return {
 		lfile: source.lfile,
 		lline: source.lline,
-		lmaxline: source.lmaxline,
 		llines: source.llines,
-		lalines: source.lalines,
-		llast: source.llast,
+		lcache: new haxe.atomic.AtomicObject(source.lcache.load()),
 		llastindex: source.llastindex
 	};
 
@@ -152,9 +157,10 @@ class Lexer {
 		var l = file.llines.copy();
 		l.reverse();
 		var sllines = l.map(e -> "(" + e.offset + "," + e.line + ")").join(";");
-		var slalines = file.lalines.map(e -> "(" + e.offset + "," + e.line + ")").join(";");
-		return "lfile: " + file.lfile + "\nlline: " + file.lline + "\nlmaxline: " + file.lmaxline + "\nllines: [" + sllines + "]\nlalines: ["
-			+ slalines + "]\nllast: " + file.llast + "\nllastindex: " + file.llastindex;
+		var cache = file.lcache.load();
+		var slalines = cache.lines.map(e -> "(" + e.offset + "," + e.line + ")").join(";");
+		return "lfile: " + file.lfile + "\nlline: " + file.lline + "\nlmaxline: " + cache.maxline + "\nllines: [" + sllines + "]\nlalines: ["
+			+ slalines + "]\nllastindex: " + file.llastindex;
 	}
 
 	public static function error(ctx:LexerContext, e:LexerErrorMsg, pos:Int):Dynamic {
@@ -197,29 +203,32 @@ class Lexer {
 		return f;
 	}
 
+	/* The line of offset [p] in [f], and the column. */
 	public static function findLine(p:Int, f:LexerFile):{line:Int, column:Int} {
-		// rebuild cache if we have a new line
-		if (f.lmaxline != f.lline) {
-			f.lmaxline = f.lline;
-			f.lalines = Vector.fromArrayCopy(f.llines);
-			f.llast = 0x7FFFFFFF;
-			f.llastindex = 0;
-		}
+		var lines = {
+			var cache = f.lcache.load();
+			if (cache.maxline == f.lline) cache.lines else {
+				/* new lines since the table was built */
+				var lines = Vector.fromArrayCopy(f.llines);
+				f.lcache.store(new LineCache(f.lline, lines));
+				lines;
+			}
+		};
+		var n = lines.length;
 		function loop(min:Int, max:Int):{line:Int, column:Int} {
-			var med = (min + max) >>> 1, entry = f.lalines[med];
+			var med = (min + max) >>> 1, entry = lines[med];
 			if (med == min) {
-				f.llast = p;
 				f.llastindex = med;
 				return {line: entry.line, column: p - entry.offset};
 			}
 			return entry.offset > p ? loop(min, med) : loop(med, max);
 		}
-		if (p >= f.llast) {
-			var entry = f.lalines[f.llastindex],
-				next = f.llastindex == f.lalines.length - 1 ? 0x7FFFFFFF : f.lalines[f.llastindex + 1].offset;
+		var hint = f.llastindex;
+		if (hint < n) {
+			var entry = lines[hint], next = hint == n - 1 ? 0x7FFFFFFF : lines[hint + 1].offset;
 			if (p >= entry.offset && p < next) return {line: entry.line, column: p - entry.offset};
 		}
-		return loop(0, f.lalines.length);
+		return loop(0, n);
 	}
 
 	public static function findPos(p:Pos):{line:Int, column:Int}
@@ -392,6 +401,165 @@ class Lexer {
 		return 0;
 	}
 
+	// port: lexXml with -D hxmc.markup-braces, which reads the braces as JSX does (markupEnd)
+	public static function lexXmlBraces(ctx:LexerContext, p:Int, code:Lexer):Int {
+		code.file = ctx.file.lfile;
+		code.lines = ctx.file;
+		if (!code.eof() && StringTools.fastCodeAt(code.source, code.index) == "/".code) error(ctx, UnexpectedClosingMarkupTag, p);
+		if (p + 1 != code.cp(code.index)) code.fail(InvalidCharacter(code.codePointAt(code.index)), code.index);
+		var start = code.index;
+		var end = code.markupEnd(code.xmlName(), start);
+		if (end < 0) code.failPos(UnterminatedMarkup, p);
+		ctx.buf.add("<");
+		code.index = start;
+		while (code.index < end) {
+			var c = code.codeAt(code.index);
+			if (c == "\n".code || c == "\r".code) code.storeNewline(ctx.buf, c);
+			else {
+				ctx.buf.add(code.current());
+				code.index++;
+			}
+		}
+		return code.cp(end);
+	}
+
+	// port: diverges from upstream, whose not_xml reads tags anywhere: a `<` in an
+	// ... expression (`<x y={a < b} />`) leaves the opening tag, so its `/>` does not
+	// ... close the literal. Here, as in JSX, braces hold an expression, passed over
+	// ... with its strings, comments and markup; the tags outside them are read as
+	// ... upstream reads them. The literal's end (past the name at `from`), or -1.
+	function markupEnd(name:String, from:Int):Int {
+		var open = "<" + name, close = "</" + name + ">", depth = 0, inOpen = name != ""; // don't allow self-closing fragments
+		// port: whether i is in a tag, where a `{` opens an expression after `=` or a space
+		// ... only, not in a quoted value, and a `(` after a name (domkit's `<view(a, b)`
+		// ... and `if (c)`)
+		var i = from + name.length, inTag = true;
+		while (i < source.length) {
+			var c = StringTools.fastCodeAt(source, i);
+			if (c == "{".code && (!inTag || codeAt(i - 1) == "=".code || StringTools.isSpace(source, i - 1))) {
+				if ((i = expressionEnd(i)) < 0) return -1;
+				continue;
+			}
+			if (c == "(".code && inTag && (wordBefore(i - 2, i) != "" || wordBefore(from - 1, i) == "if")) {
+				if ((i = expressionEnd(i)) < 0) return -1;
+				continue;
+			}
+			// closing tag
+			if (startsAt(i, "</")) {
+				index = i + 2;
+				xmlName();
+				if (codeAt(index) == ">".code) {
+					var tag = source.substring(i, index + 1);
+					i = index + 1;
+					// If it matches our document close tag, finish or decrease depth.
+					if (tag == close) {
+						if (depth == 0) return i;
+						depth--;
+					}
+					inOpen = inTag = false;
+					continue;
+				}
+			}
+			// opening tag
+			if (c == "<".code) {
+				index = i + 1;
+				xmlName();
+				// If it matches our document open tag, increase depth and set in_open to true.
+				inTag = true;
+				var tag = source.substring(i, index);
+				i = index;
+				if (tag == open) {
+					depth++;
+					inOpen = true;
+				} else inOpen = false;
+			} else if (startsAt(i, "/>")) { // />
+				i += 2;
+				// We only care about this if we are still in the opening tag, i.e. if it wasn't closed yet.
+				// In that case, decrease depth and finish if it's 0.
+				if (inOpen) depth--;
+				if (depth < 0) return i;
+				inOpen = inTag = false;
+			} else {
+				if (c == ">".code) inTag = false;
+				i++;
+			}
+		}
+		return -1;
+	}
+
+	// port: the end of the expression in the braces or parentheses at `from`, or -1: its strings
+	// ... (with their `${}`), comments and braces passed over, and the markup where
+	// ... an expression starts
+	function expressionEnd(from:Int):Int {
+		var depth = 0, i = from;
+		// whether each open `(` is a condition's (after if, while or for), whether the last closed one was
+		var parens = [], cond = false;
+		while (i < source.length) {
+			var c = StringTools.fastCodeAt(source, i);
+			if (c == "{".code || c == "(".code) {
+				if (c == "(".code) parens.push(["if", "while", "for"].contains(wordBefore(from, i)));
+				depth++;
+			} else if (c == "}".code || c == ")".code) {
+				if (c == ")".code) cond = parens.length > 0 && parens.pop();
+				if (--depth == 0) return i + 1;
+			} else if (c == "\"".code || c == "'".code) {
+				i++;
+				while (i < source.length && codeAt(i) != c) {
+					if (codeAt(i) == "\\".code) i += 2;
+					else if (c == "'".code && startsAt(i, "${")) {
+						if ((i = expressionEnd(i + 1)) < 0) return -1;
+					} else i += c == "'".code && startsAt(i, "$$") ? 2 : 1;
+				}
+			} else if (startsAt(i, "//")) {
+				while (i < source.length && codeAt(i) != "\n".code && codeAt(i) != "\r".code) i++;
+				continue;
+			} else if (startsAt(i, "/*")) {
+				var e = source.indexOf("*/", i + 2);
+				if (e < 0) return -1;
+				i = e + 1;
+			} else if (c == "<".code && markupAt(from, i, cond)) {
+				index = i + 1;
+				var end = markupEnd(xmlName(), i + 1);
+				if (end >= 0) {
+					i = end;
+					continue;
+				}
+			}
+			i++;
+		}
+		return -1;
+	}
+
+	// port: whether the `<` at i starts markup: `<name` or `<>` where an expression
+	// ... starts, not after a value (a name, a number, a `)` but a condition's, a `]`,
+	// ... a string), after return, throw, else, do or untyped
+	function markupAt(from:Int, i:Int, cond:Bool):Bool {
+		var n = codeAt(i + 1);
+		if (!(n == ">".code || xmlNameStart(n)) || n == "$".code || n == ":".code) return false;
+		var word = wordBefore(from, i);
+		if (word != "") return ["return", "throw", "else", "do", "untyped"].contains(word);
+		var j = i - 1;
+		while (j > from && StringTools.isSpace(source, j)) j--;
+		return switch codeAt(j) {
+			case ")".code: cond;
+			case "]".code | "\"".code | "'".code: false;
+			case _: true;
+		}
+	}
+
+	// port: the name or number right before i (spaces between), or ""
+	function wordBefore(from:Int, i:Int):String {
+		var j = i;
+		while (j > from + 1 && StringTools.isSpace(source, j - 1)) j--;
+		var e = j;
+		while (j > from + 1) {
+			var c = codeAt(j - 1);
+			if (!(c == "_".code || (c >= "0".code && c <= "9".code) || (c >= "a".code && c <= "z".code) || (c >= "A".code && c <= "Z".code))) break;
+			j--;
+		}
+		return source.substring(j, e);
+	}
+
 	public static function errorMsg(error:LexerErrorMsg):String return switch error {
 		case InvalidCharacter(c) if (c > 32 && c < 128): "Invalid character '" + String.fromCharCode(c) + "'";
 		case InvalidCharacter(c): "Invalid character 0x" + StringTools.hex(c, 2);
@@ -526,8 +694,14 @@ class Lexer {
 		return i;
 	}
 
+	// port: where the positions start (Sedlexing.set_position's pos_cnum)
+	var offset = 0;
+
+	// port: Sedlexing.set_position; only pos_cnum is read
+	public function setPosition(cnum:Int):Void offset = cnum;
+
 	// port: the position (code point offset) of the UTF-16 index `i`.
-	inline function cp(i:Int):Int return pairs == null ? i : cpPairs(i);
+	inline function cp(i:Int):Int return offset + (pairs == null ? i : cpPairs(i));
 
 	function cpPairs(i:Int):Int {
 		var lo = 0, hi = pairs.length;

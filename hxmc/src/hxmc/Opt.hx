@@ -2,6 +2,7 @@ package hxmc;
 
 import haxe.ds.Vector;
 import hxmc.Mir;
+import hxmc.Ssa;
 import core.ds.VectorTools.vector;
 
 using core.ds.VectorTools;
@@ -34,12 +35,15 @@ using core.ds.VectorTools;
 // "Pipeline"): a field read (GetField) is a load of its field's
 // class, a field write (SetField, InitField) a store that answers it, an
 // array's length and elements loads of theirs; type tests and enum tags are
-// pure; an operation that may collect or call writes every class (a call's
-// effect); null tests dominated by one of the same value, or by a branch on
-// it, go. What the lowering of an operation reads that others read too
-// becomes its operands first (operands: shared and hoisted as any value),
-// and a reference stored into an object allocated since the last point
-// where a collection may happen loses its write barrier (freshTargets).
+// pure; what an operation or a call writes is what Effects declares (a
+// call: its callee's summary, else every class), and a point that may
+// collect renews the second versions, those of the loads that may yield a
+// reference (versions); null tests dominated by one of the same value, or
+// by a branch on it, go. What the lowering of an operation reads that
+// others read too becomes its operands first (operands: shared and hoisted
+// as any value), and a reference stored into an object allocated since
+// the last point where a collection may happen, on every way there, loses
+// its write barrier (freshTargets).
 // After MemLower only the CFG's cleanup, copies and dead code (lowered).
 class Opt {
 	// memory classes (MIns.mem)
@@ -52,12 +56,12 @@ class Opt {
 	public static inline var MFrame = 6; // shadow-stack slots (calls may move what they hold)
 	public static inline var MConst = 7; // never written (type tables, string and NativeArray lengths, object type indices)
 	public static inline var MInit = 8; // stores initializing a fresh object (no load can see it before)
-	static inline var MTls = 9; // thread-local variables (TlsLoad)
+	public static inline var MTls = 9; // thread-local variables (TlsLoad)
 	// object fields by displacement (8 buckets): a field store at one
 	// offset leaves loads at other offsets alone (objects do not overlap; a
 	// type-correct program reads a field at its own offset); MField's own
 	// version is that of fields at dynamic offsets (anonymous objects)
-	static inline var MFieldAt = 10;
+	public static inline var MFieldAt = 10;
 	// the runtime's thread-locals the code uses most, apart (distinct
 	// variables: a store to one leaves loads of the others alone)
 	static inline var MTlsSp = 18; // rt_sp
@@ -67,15 +71,16 @@ class Opt {
 	// shadow-stack slots by displacement (8 buckets), as fields: a store to
 	// one slot leaves the loads of the others alone (MFrame's own version:
 	// accesses at dynamic offsets)
-	static inline var MFrameAt = 22;
+	public static inline var MFrameAt = 22;
 	// scalar global variables (an Int, Float, Bool, I64 or Ptr static, at
 	// its own symbol), apart from the reference ones (slots of rt_globals,
 	// MGlobal's own version): raw memory writes them only through a
 	// symbol's address (killMask)
-	static inline var MScalar = 31;
-	static inline var NCLS = 32;
-	static inline var EVERY = -1; // (every class: 32 bits)
-	static inline var TLS_BITS = (1 << MTls) | (1 << MTlsSp) | (1 << MTlsHw) | (1 << MTlsYp) | (1 << MTlsYl);
+	public static inline var MScalar = 31;
+	public static inline var NCLS = 32;
+	static inline var NV = 2 * NCLS; // (versions: a second one per class for references, Opt.versions)
+	public static inline var EVERY = -1; // (every class: 32 bits)
+	public static inline var TLS_BITS = (1 << MTls) | (1 << MTlsSp) | (1 << MTlsHw) | (1 << MTlsYp) | (1 << MTlsYl);
 
 	static function tlsClass(sym:String):Int
 		return switch sym {
@@ -85,12 +90,12 @@ class Opt {
 			case "rt_young_limit" | "rt_young_rlimit": MTlsYl;
 			case _: MTls;
 		};
-	static inline var FIELD_BITS = ((1 << 8) - 1) << MFieldAt;
-	static inline var FRAME_BITS = ((1 << 8) - 1) << MFrameAt;
+	public static inline var FIELD_BITS = ((1 << 8) - 1) << MFieldAt;
+	public static inline var FRAME_BITS = ((1 << 8) - 1) << MFrameAt;
 
 	// runtime functions that write no memory the code reads and do not collect
 	static var readOnly = [
-		"hx_aget_i_slow" => true, "hx_aget_f_slow" => true, "hx_aget_l_slow" => true, "rt_write_barrier" => true, "hxmc_barrier_slow" => true,
+		"hx_aget_i_slow" => true, "hx_aget_f_slow" => true, "hx_aget_l_slow" => true, "rt_write_barrier" => true, "hxmc_barrier_slow" => true, "hxmc_mark_slow" => true,
 		// (inline conversions: no memory at all)
 		"hxmc$f64_to_f32" => true, "hxmc$f32_to_f64" => true, "hxmc$f32bits_to_freg" => true, "hxmc$freg_to_f32bits" => true
 	];
@@ -141,8 +146,17 @@ class Opt {
 			}
 		}
 		if (nullsDropped) dce();
+		var moved = false;
 		for (_ in 0...3)
-			if (!licm()) break;
+			if (licm()) moved = true else break;
+		// (loads moved out of a loop's arms together, before it: the same
+		// value, once)
+		if (moved) redundancy(f.cfg());
+		// (a branch LICM made invariant: the loop copied for each way)
+		if (unswitch()) {
+			simplifyCfg();
+			dce();
+		}
 		if (barriers > 0) {
 			freshTargets();
 			loneBarrierOperands();
@@ -164,12 +178,211 @@ class Opt {
 		// return, starts with new memory versions, so no load from before
 		// is reused there; values computed before setjmp are immutable and
 		// live across it in memory or callee-saved registers)
+		symAddrs();
 		versions(cfg);
 		canonicalize();
 		gvn(cfg);
 		forwardStores();
 		rewrite();
 		dce();
+	}
+
+	// a 64-bit constant outside the 32-bit immediates' range (signed)
+	static inline function wide(i:MIns):Bool
+		return i.op == Const && i.ty == I64 && i.sym == null && i.imm2 != (i.imm < 0 ? -1 : 0);
+
+	// ---- unswitching
+
+	// at most this many instructions in a loop copied; loops copied per function
+	static inline var UNSWITCH_SIZE = 40;
+	static inline var UNSWITCH_LOOPS = 2;
+
+	// An innermost loop with one way in, of at most UNSWITCH_SIZE instructions,
+	// that branches on a value from before it (or on a comparison of such
+	// values or constants) to two blocks of the loop, neither a slow path, in a
+	// block of at least half its rounds (guessed: a test the loop makes only
+	// sometimes costs its copy's test at each entry for little, as in a hash
+	// table's probe):
+	// copied (LoopVersion.copyLoop), a test of the value before the loop
+	// entering the copy, where the branch is a jump to its first target, or the
+	// loop, where it is a jump to the other (simplifyCfg). A string scan's
+	// branch on the string's width (one byte or two a unit), once its header
+	// word has left the loop (licm): a loop per width, as LLVM's
+	// simple-loop-unswitch makes at -O3. Returns whether a loop was copied.
+	function unswitch():Bool {
+		var count = 0;
+		var lv:Null<LoopVersion> = null;
+		var done = new Map<Int, Bool>(); // (headers looked at, the copies' too)
+		while (count < UNSWITCH_LOOPS) {
+			var cfg = f.cfg();
+			cfg.loops();
+			if (cfg.irreducible) break;
+			var order = cfg.rpo;
+			var bodies = cfg.loopBodies();
+			var vals = f.vals;
+			var found = false;
+			var k = order.length;
+			while (!found && k-- > 1) {
+				var h = order[k];
+				var ks = bodies[k];
+				if (ks == null || h.handler || done.exists(h.id)) continue;
+				done.set(h.id, true);
+				var inL = new Map<Int, Bool>();
+				var inner = true, size = 0;
+				for (x in ks) {
+					if (x != k && bodies[x] != null || order[x].handler) inner = false;
+					inL.set(order[x].id, true);
+					for (i in order[x].ins)
+						if (!i.dead) size++;
+				}
+				if (!inner || size > UNSWITCH_SIZE) continue;
+				function inLoop(b:Null<MBlock>):Bool
+					return b != null && inL.exists(b.id);
+				var pre = -1;
+				for (q in 0...h.preds.length)
+					if (!inLoop(h.preds[q])) pre = pre == -1 ? q : -2;
+				if (pre < 0) continue;
+				var preB = h.preds[pre];
+				var pt = preB.term();
+				if (pt == null || pt.op == Switch || pt.op == AnonTest) continue;
+				// (a value from before the loop, or a constant of it)
+				inline function before(v:Int):Bool {
+					var x = vals[v];
+					return !inLoop(x.block) || (x.op == Const || x.op == ConstF) && x.sym == null;
+				}
+				// (a branch of most rounds: each block's share of the rounds, by
+				// static guesses at the branches, as LLVM's BranchProbabilityInfo:
+				// a slow path never, a way out of the loop rarely, an unsigned x < n
+				// (a bounds test) passes,
+				// an equality rarely holds)
+				var freq = new Map<Int, Float>();
+				freq.set(h.id, 1.0);
+				function share(p:MBlock, b:MBlock):Float {
+					var t = p.term();
+					if (b.cold) return 0;
+					if (t.op == Jmp) return 1;
+					if (t.op != Br) return 1 / t.targets.length;
+					if (t.targets[0] == t.targets[1]) return 1;
+					var other = t.targets[0] == b ? t.targets[1] : t.targets[0];
+					if (other.cold) return 1;
+					// (staying in the loop: likely)
+					if (!inLoop(other)) return 0.97;
+					var c = vals[t.a];
+					var yes = c.op != Cmp ? 0.5 : switch (c.imm : Cond) {
+						case CULt | CULe: 0.95;
+						case CUGt | CUGe: 0.05;
+						case CEq | FEq: 0.2;
+						case CNe | FNe: 0.8;
+						case _: 0.5;
+					};
+					return t.targets[0] == b ? yes : 1 - yes;
+				}
+				for (x in ks) {
+					var b = order[x];
+					if (b == h) continue;
+					var sum = 0.0;
+					for (p in b.preds)
+						if (inLoop(p) && cfg.index(p) < x && freq.exists(p.id)) sum += freq.get(p.id) * share(p, b);
+					freq.set(b.id, sum);
+				}
+				var br:Null<MIns> = null;
+				for (x in ks) {
+					var t = order[x].term();
+					if (br != null || t == null || t.op != Br || t.targets[0] == t.targets[1]) continue;
+					if (freq.get(order[x].id) < 0.5) continue;
+					if (!inLoop(t.targets[0]) || !inLoop(t.targets[1]) || t.targets[0].cold || t.targets[1].cold || order[x].cold) continue;
+					var c = vals[t.a];
+					// (not a null test: its other way is the exception, a copy for nothing)
+					if (c.op == Cmp && (c.imm == (CEq : Int) || c.imm == (CNe : Int)) && c.a >= 0 && c.b >= 0 && vals[c.a].ty == I64 && (isZero(c.a) || isZero(c.b))) continue;
+					if (!inLoop(c.block) || c.op == Cmp && c.a >= 0 && c.b >= 0 && before(c.a) && before(c.b) && c.ty == I32) br = t;
+				}
+				if (br == null) continue;
+				var members = [for (x in ks) order[x]];
+				if (lv == null) lv = new LoopVersion(f);
+				var copyBr:Null<MIns> = null;
+				lv.copyLoop(h, members, inLoop, cfg, (i, x) -> if (i == br) copyBr = x, h2 -> {
+					// the test before the loop: the copy where the value is true
+					var test = new MBlock(0);
+					for (b in f.blocks)
+						if (b.id >= test.id) test.id = b.id + 1;
+					test.sealed = test.filled = true;
+					test.cold = preB.cold;
+					f.blocks.push(test);
+					inline function add(op:Op, ty:MTy):MIns {
+						var x = new MIns(op, ty);
+						x.id = vals.length;
+						vals.push(x);
+						x.block = test;
+						test.ins.push(x);
+						return x;
+					}
+					function here(v:Int):Int {
+						var x = vals[v];
+						if (!inLoop(x.block)) return v;
+						var y = add(x.op, x.ty);
+						y.imm = x.imm;
+						y.imm2 = x.imm2;
+						y.f = x.f;
+						y.vty = x.vty;
+						return y.id;
+					}
+					var c = vals[br.a];
+					var cond = br.a;
+					if (inLoop(c.block)) {
+						var a = here(c.a), b = here(c.b);
+						var y = add(Cmp, c.ty);
+						y.imm = c.imm;
+						y.imm2 = c.imm2;
+						y.a = a;
+						y.b = b;
+						y.vty = c.vty;
+						y.pos = c.pos;
+						cond = y.id;
+					}
+					var tb = add(Br, Void);
+					tb.a = cond;
+					tb.pos = br.pos;
+					tb.targets = vector(h2, h);
+					test.succs = [h2, h];
+					test.preds = [preB];
+					for (q in 0...pt.targets.length)
+						if (pt.targets[q] == h) pt.targets[q] = test;
+					for (q in 0...preB.succs.length)
+						if (preB.succs[q] == h) preB.succs[q] = test;
+					h.preds[pre] = test;
+					h2.preds[pre] = test;
+					// (the decided branches: simplifyCfg makes them jumps)
+					var one = add(Const, I32);
+					one.imm = 1;
+					var zero = add(Const, I32);
+					var t = test.ins.pop();
+					test.ins.insert(0, zero);
+					test.ins.insert(0, one);
+					test.ins.push(t);
+					copyBr.a = one.id;
+					br.a = zero.id;
+					done.set(h2.id, true);
+				});
+				f.edited();
+				found = true;
+				count++;
+			}
+			if (!found) break;
+		}
+		if (count > 0) {
+			// (the new values are their own representatives)
+			var r = MFunc.iota(f.vals.length);
+			if (repl != null)
+				for (k in 0...repl.length)
+					r[k] = repl[k];
+			repl = r;
+			var c = MFunc.iota(f.vals.length);
+			if (canon != null)
+				for (k in 0...canon.length)
+					c[k] = canon[k];
+			canon = c;
+		}
+		return count > 0;
 	}
 
 	// ---- loop-invariant code motion
@@ -266,18 +479,73 @@ class Opt {
 					nOut++;
 				}
 			if (nOut != 1 || outside.mark != inOrder) continue;
-			// what the loop may write; a loop with calls is left alone (what
-			// would leave it is cheap to compute again, and would stay live
-			// across the calls: a callee-saved register or a reload)
+			// what the loop may write; a loop with calls of unknown code is left
+			// alone (they write everything; calls with summaries write what
+			// Effects says, and what moves out of their loop lives across them)
 			var kills = 0;
 			var calls = false;
+			var gcs = false; // (a point that may collect: no reference load leaves the loop, Effects)
 			for (b in members)
 				for (i in b.ins)
 					if (!i.dead) {
 						kills |= killMask(i);
-						if ((i.op == Call || objCall(i.op)) && !b.cold) calls = true;
+						if (Effects.collects(i)) gcs = true;
+						if (!b.cold && (i.op == Call ? i.returnsTwice || i.kills == Effects.UNKNOWN : objCall(i.op) && objKill(i) == ALL)) calls = true;
 					}
 			if (calls) continue;
+			// A guard (LLVM's loop-rotate, then LICM into the guarded
+			// preheader). A header that only tests (pure operations of its phis
+			// and of values from before the loop) and branches out or to the
+			// loop's block after it, which only that header enters, in a loop
+			// of one way back (a jump): the objects that block dereferences
+			// before any effect are not null once the loop's first round passes
+			// the test, so loads through them can move to a block on that edge,
+			// once the test is at the loop's end (guard)
+			var guardTo:Null<MBlock> = null, latch:Null<MBlock> = null;
+			for (p in h.preds)
+				if (p.mark == inOrder && body[p.tmp]) latch = latch == null ? p : h;
+			if (latch == h || latch == null || latch.term() == null || latch.term().op != Jmp) latch = null;
+			var firstDerefs:Array<Int> = [];
+			var ht = h.term();
+			if (latch != null && outside.term() != null && (outside.succs.length != 1 || outside.term().op == Jmp) && ht != null && ht.op == Br
+				&& ht.targets.length == 2) {
+				var t0 = ht.targets[0], t1 = ht.targets[1];
+				var in0 = t0.mark == inOrder && body[t0.tmp], in1 = t1.mark == inOrder && body[t1.tmp];
+				var bb = in0 ? t0 : t1;
+				if (in0 != in1 && bb != h && bb.preds.length == 1 && !bb.handler && !hasPhi(bb)) {
+					var n = 0, li = h.preds.indexOf(latch);
+					for (i in h.ins) {
+						if (i.dead || i == ht) continue;
+						// (a phi taking from the latch a value of h, a rotation as
+						// hh = g; g = f: h then runs once, before the loop, so
+						// guard's latch would read that value's first round)
+						if (i.op == Phi) {
+							if (vals[i.args[li]].block == h) n = 99;
+							continue;
+						}
+						if (!(pure(i.op) || i.op == Const || i.op == ConstF) || i.ty == V128) n = 99;
+						n++;
+					}
+					if (n <= 8) {
+						guardTo = bb;
+						for (i in bb.ins) {
+							if (i.dead) continue;
+							if ((i.op == Load || objDeref(i.op)) && i.a >= 0) firstDerefs.push(baseOf(i.a));
+							if (!(pure(i.op) || i.op == Const || i.op == ConstF || i.op == SymAddr || i.op == Load || objPure(i.op)
+								|| i.op == GetField || i.op == ArrayLength || i.op == NArrayLength || i.op == EnumTag || i.op == NullCheck))
+								break;
+						}
+						if (firstDerefs.length == 0) guardTo = null;
+					}
+				}
+			}
+			// (the instructions that move after the guard: its loads, what uses them)
+			var guarded = new Map<Int, Bool>();
+			var needsGuard = false;
+			inline function nonNullIn(i:MIns):Bool {
+				var o = baseOf(i.a);
+				return nonNull(o, outside, 0) || guardTo != null && i.ty != V128 && firstDerefs.indexOf(o) >= 0 && (needsGuard = true);
+			}
 			// the movable instructions, in reverse postorder of their blocks
 			var hoist:Array<MIns> = [];
 			if (inv.length < vals.length) inv.resize(vals.length);
@@ -289,38 +557,59 @@ class Opt {
 			for (b in members)
 				for (i in b.ins) {
 					if (i.dead) continue;
+					needsGuard = false;
 					var can = switch i.op {
 						case Const | ConstF | SymAddr | StackAddr: true;
 						case Cmp: false; // (fused with its branch)
 						// (object-level: as the loads of fields, headers and immutable memory below)
 						case GetField | ArrayLength | NArrayLength:
 							var c = objLoadClass(i);
-							c >= 0 && kills & (1 << c) == 0 && nonNull(baseOf(i.a), outside, 0);
-						case EnumTag: nonNull(baseOf(i.a), outside, 0);
+							c >= 0 && kills & (1 << c) == 0 && !(gcs && refLoad(i, c) != c) && nonNullIn(i);
+						case EnumTag: nonNullIn(i);
 						case TypeTest | FieldAddr: true;
 						case _ if (i.isObj()): false;
 						case Load | TlsLoad:
 							safeLoad(i, vals) && kills & (1 << (i.op == TlsLoad ? tlsClass(i.sym) : memClass(i))) == 0
+							&& !(gcs && i.op == Load && refLoad(i, memClass(i)) != memClass(i))
 							// (a field, an array's header or immutable memory of an object the
 							// loop does not write there, dereferenced before it: not null, so
-							// the load cannot fault before the loop; a loop that may collect
-							// writes them all: no reference leaves it to live across a GC point)
+							// the load cannot fault before the loop; in a loop that may collect
+							// no reference leaves it to live across a GC point: gcs)
 							|| i.op == Load && i.b < 0 && (i.mem == MField || i.mem == MHdr || i.mem == MConst)
-							&& kills & (1 << memClass(i)) == 0 && nonNull(baseOf(i.a), outside, 0);
+							&& kills & (1 << memClass(i)) == 0 && !(gcs && refLoad(i, memClass(i)) != memClass(i)) && nonNullIn(i);
 						case op: pure(op);
 					};
 					if (!can || !invariant(i.a) || !invariant(i.b) || !invariant(i.c)) continue;
+					// (after the guard: a load that needs it, an operation of one that does)
+					if (b == h && needsGuard) continue;
+					if (needsGuard || i.a >= 0 && guarded.exists(i.a) || i.b >= 0 && guarded.exists(i.b) || i.c >= 0 && guarded.exists(i.c)) {
+						if (b == h || i.ty == V128) continue;
+						guarded.set(i.id, true);
+					}
 					inv[i.id] = true;
 					hoist.push(i);
 				}
 			// (inv: what leaves this loop)
 			for (i in hoist)
 				inv[i.id] = false;
-			// only constants: nothing worth a block
+			// only constants: nothing worth a block, but for a 64-bit constant
+			// no instruction takes as an immediate (x86-64's movabs: a NaN-box's
+			// tag), made once before the loop instead of in each round
 			var worth = false;
 			for (i in hoist)
-				if (i.op != Const && i.op != ConstF && i.op != SymAddr && i.op != StackAddr) worth = true;
+				if (i.op != Const && i.op != ConstF && i.op != SymAddr && i.op != StackAddr || wide(i)) worth = true;
 			if (!worth) continue;
+			// (copies of one wide constant: one register)
+			var wides = new Map<String, MIns>();
+			for (i in hoist)
+				if (wide(i)) {
+					var k = i.imm + ":" + i.imm2;
+					var w = wides.get(k);
+					if (w == null) wides.set(k, i) else {
+						i.op = Copy;
+						i.a = w.id;
+					}
+				}
 			// the block before the loop
 			var pre = outside;
 			if (outside.succs.length != 1) {
@@ -351,16 +640,433 @@ class Opt {
 			}
 			// move
 			var term = pre.ins.pop();
-			for (i in hoist) {
-				i.block.ins.remove(i);
-				i.block = pre;
-				pre.ins.push(i);
-			}
+			for (i in hoist)
+				if (!guarded.exists(i.id)) {
+					i.block.ins.remove(i);
+					i.block = pre;
+					pre.ins.push(i);
+				}
 			pre.ins.push(term);
 			moved = true;
+			if (guardTo != null && Lambda.count(guarded) > 0) {
+				guard(pre, h, guardTo, latch, [for (i in hoist) if (guarded.exists(i.id)) i], nextBlock++);
+				made = true;
+			}
 		}
 		if (made) f.edited();
 		return moved;
+	}
+
+	// ---- shadow-stack slots as values
+
+	// After MemLower (Opt.lowered: its operations and their continuations are
+	// plain code, the points that may collect are calls), a loop header's
+	// first load of a slot of the function's shadow-stack frame (rt_sp read
+	// at its entry, plus a constant) is a phi of the value each predecessor
+	// leaves there: its store, its earlier load, its one predecessor's (up a
+	// chain), or a reload at its end after what may write the slot (a call
+	// that may collect: killMask) or, outside the loop, where paths meet; in a block, a load after a store or load
+	// of the slot with nothing between that may write it is that value. A
+	// loop's rooted local, as NameResolver.Resolve's `location =
+	// location.Parent` with calls on its other way, then goes around in a
+	// register, not through its slot (a store's latency each round). Not at
+	// other joins: values kept through whole functions cost spills (tshx +5.8%
+	// instructions). The stores stay (Frames, before MemLower, dropped those
+	// no load read). Not in functions with a try, nor where the frame's
+	// address goes elsewhere than into constant-offset loads, stores and its
+	// push. Returns whether a load was replaced.
+	function promoteSlots():Bool {
+		var vals = f.vals;
+		var fp:Null<MIns> = null;
+		for (i in f.entry.ins)
+			if (!i.dead && i.op == TlsLoad && i.sym == "rt_sp") {
+				fp = i;
+				break;
+			}
+		if (fp == null) return false;
+		var NO = 0x40000000;
+		var off = MFunc.ints(vals.length, NO);
+		off[fp.id] = 0;
+		// the slot of each load and store of the frame (by offset)
+		var slotOf = new Map<Int, Int>();
+		var slots = new Map<Int, Bool>();
+		var cfg = f.cfg();
+		for (b in cfg.rpo)
+			for (i in b.ins) {
+				if (i.dead) continue;
+				if (i.op == Call && i.returnsTwice) return false;
+				var da = i.a >= 0 && off[i.a] != NO, db = i.b >= 0 && off[i.b] != NO, dc = i.c >= 0 && off[i.c] != NO;
+				var dargs = false;
+				for (x in i.args)
+					if (off[x] != NO) dargs = true;
+				if (!da && !db && !dc && !dargs) continue;
+				if (i.op == Add && da && !db) {
+					var c = vals[i.b];
+					if (c.op != Const || c.sym != null || c.imm2 != (c.imm < 0 ? -1 : 0)) return false;
+					off[i.id] = off[i.a] + c.imm;
+				} else if ((i.op == Load || i.op == Store) && da && !db && !dc && !dargs) {
+					var s = off[i.a] + i.imm;
+					if (i.size != 8 || s < 0 || s & 7 != 0) return false;
+					slotOf.set(i.id, s);
+					if (i.op == Load) slots.set(s, true);
+				} else if (i.op == TlsStore && (i.sym == "rt_sp" || i.sym == "rt_sp_hw") && da || i.op == Cmp && da && !db) {
+					// (the push)
+				} else if (i.isObj() && i.info != null && i.info.fr) {
+					// (an operation that takes the frame: kills every slot, below)
+				} else return false;
+			}
+		var nb = 0;
+		for (b in f.blocks)
+			if (b.id >= nb) nb = b.id + 1;
+		var any = false;
+		var r = [for (k in 0...vals.length) k];
+		var made:Array<MIns> = [];
+		var sorted = [for (s in slots.keys()) s];
+		sorted.sort((a, b) -> a - b);
+		for (s in sorted) {
+			var cls = (1 << (MFrameAt + ((s >> 3) & 7))) | (1 << MFrame);
+			// per block: the loads of the slot it reads on entry (none written
+			// or killed before them), its value at its end (NONE: as on
+			// entry; LAZY: killed, a reload there if asked)
+			var entryLoads = new Map<Int, Array<MIns>>();
+			var ends = MFunc.ints(nb, SsaReader.NONE);
+			var ty:MTy = I64;
+			var vty:Null<hxmc.ir.Ir.Ty> = null;
+			for (b in f.blocks) {
+				// (-2: as on entry, -1: killed, else the value)
+				var state = b.handler ? -1 : -2;
+				for (i in b.ins) {
+					if (i.dead) continue;
+					var at = slotOf.get(i.id);
+					if (at != null) {
+						if (at != s) continue;
+						if (i.op == Store) {
+							var v = vals[i.c];
+							state = v.ty == I64 ? i.c : -1;
+						} else if (state >= 0) {
+							r[i.id] = state;
+							i.dead = true;
+							any = true;
+						} else {
+							if (state == -2) {
+								var l = entryLoads.get(b.id);
+								if (l == null) entryLoads.set(b.id, l = []);
+								l.push(i);
+								if (vty == null) vty = i.vty;
+							}
+							state = i.id;
+						}
+						continue;
+					}
+					if (i.isObj() && i.info != null && i.info.fr || killMask(i) & cls != 0) state = -1;
+				}
+				if (state >= 0) ends[b.id] = state else if (state == -1) ends[b.id] = SsaReader.LAZY;
+			}
+			if (Lambda.count(entryLoads) == 0) continue;
+			// (a reload: at a block's end, before its terminator)
+			var reloads = new Map<Int, Int>();
+			function reload(b:MBlock):Int {
+				var have = reloads.get(b.id);
+				if (have != null) return have;
+				var x = new MIns(Load, I64);
+				x.id = vals.length;
+				vals.push(x);
+				r.push(x.id);
+				x.a = fp.id;
+				x.imm = s;
+				x.size = 8;
+				x.mem = MFrame;
+				x.vty = vty;
+				x.block = b;
+				b.ins.insert(b.term() != null ? b.ins.length - 1 : b.ins.length, x);
+				reloads.set(b.id, x.id);
+				return x.id;
+			}
+			// the slot's value at the end of p: what p left, else what its one
+			// predecessor left (null: paths meet before, unknown)
+			function endOf(p:MBlock, depth:Int):Null<Int> {
+				var e = ends[p.id];
+				if (e >= 0) return e;
+				if (e == SsaReader.LAZY) return reload(p);
+				if (p.handler) return reload(p);
+				if (p == f.entry) return reload(p);
+				return p.preds.length == 1 && depth < 8 ? endOf(p.preds[0], depth + 1) : null;
+			}
+			// only loop headers (a way back to them: a predecessor not before
+			// them in reverse postorder): the value goes around in a register
+			var index = new Map<Int, Int>();
+			for (k in 0...cfg.rpo.length)
+				index.set(cfg.rpo[k].id, k);
+			for (b in f.blocks) {
+				var l = entryLoads.get(b.id);
+				if (l == null || b.handler || !index.exists(b.id)) continue;
+				var back = false;
+				for (p in b.preds)
+					if (index.exists(p.id) && index.get(p.id) >= index.get(b.id)) back = true;
+				if (!back) continue;
+				var args = new haxe.ds.Vector<Int>(b.preds.length);
+				var known = true;
+				for (q in 0...b.preds.length) {
+					var p = b.preds[q];
+					var v = endOf(p, 0);
+					// (from outside the loop where paths meet: a reload there, once
+					// per entry into the loop)
+					if (v == null && index.exists(p.id) && index.get(p.id) < index.get(b.id)) v = reload(p);
+					if (v == null) {
+						known = false;
+						break;
+					}
+					args[q] = v;
+				}
+				if (!known) continue;
+				var first = l[0];
+				var p = new MIns(Phi, ty);
+				p.id = vals.length;
+				vals.push(p);
+				r.push(p.id);
+				p.vty = vty;
+				p.block = b;
+				// (the phi itself where the way back brings the load's own value)
+				for (q in 0...args.length)
+					if (args[q] == first.id) args[q] = p.id;
+				p.args = args;
+				made.push(p);
+				var k = 0;
+				while (k < b.ins.length && b.ins[k].op == Phi)
+					k++;
+				b.ins.insert(k, p);
+				for (i in l) {
+					r[i.id] = p.id;
+					i.dead = true;
+				}
+				any = true;
+			}
+		}
+		if (!any) return false;
+		Ssa.trivialPhis(vals, made);
+		repl = haxe.ds.Vector.fromArrayCopy(r);
+		for (p in made)
+			if (!p.dead && p.op == Copy) {
+				repl[p.id] = p.a;
+				p.dead = true;
+			}
+		rewrite();
+		dce();
+		f.edited();
+		return true;
+	}
+
+	// licm's guard: the loop rotated. Its header h only tests and branches
+	// out (to its exit) or to inLoop (entered from h alone, without phis);
+	// latch, its one way back, jumps to h. The latch gets a copy of the test
+	// (h's phis as their values from the latch) branching to inLoop or the
+	// exit: h runs once, before the loop, and its branch to inLoop goes
+	// through a new block of the guarded instructions gs (in order). The
+	// values of h, of the copy and of gs reach their users through phis
+	// (SsaReader: inLoop's, the exit's; a guarded value is 0 on the way out
+	// from h, where it was not computed).
+	function guard(pre:MBlock, h:MBlock, inLoop:MBlock, latch:MBlock, gs:Array<MIns>, id:Int) {
+		var vals = f.vals;
+		function add(b:MBlock, op:Op, ty:MTy):MIns {
+			var x = new MIns(op, ty);
+			x.id = vals.length;
+			vals.push(x);
+			x.block = b;
+			b.ins.push(x);
+			return x;
+		}
+		var ht = h.term();
+		var exit = ht.targets[0] == inLoop ? ht.targets[1] : ht.targets[0];
+		var li = h.preds.indexOf(latch);
+		var map = new Map<Int, Int>();
+		for (i in h.ins)
+			if (!i.dead && i.op == Phi) map.set(i.id, i.args[li]);
+		inline function m(v:Int):Int {
+			var r = v < 0 ? null : map.get(v);
+			return r == null ? v : r;
+		}
+		// the test at the latch
+		var jmp = latch.ins.pop();
+		for (i in h.ins) {
+			if (i.dead || i.op == Phi || i == ht) continue;
+			var x = add(latch, i.op, i.ty);
+			x.a = m(i.a);
+			x.b = m(i.b);
+			x.c = m(i.c);
+			x.imm = i.imm;
+			x.imm2 = i.imm2;
+			x.f = i.f;
+			x.size = i.size;
+			x.signed = i.signed;
+			x.sym = i.sym;
+			x.vty = i.vty;
+			x.pos = i.pos;
+			map.set(i.id, x.id);
+		}
+		var br = add(latch, Br, Void);
+		br.a = m(ht.a);
+		br.pos = jmp.pos;
+		br.targets = vector(ht.targets[0], ht.targets[1]);
+		latch.succs = [ht.targets[0], ht.targets[1]];
+		inLoop.preds.push(latch);
+		// (the exit's phis: from the latch what they take from h, read again below)
+		var hi = exit.preds.indexOf(h);
+		exit.preds.push(latch);
+		for (i in exit.ins)
+			if (!i.dead && i.op == Phi) {
+				var args = new Vector<Int>(i.args.length + 1);
+				for (q in 0...i.args.length)
+					args[q] = i.args[q];
+				args[i.args.length] = i.args[hi];
+				i.args = args;
+			}
+		// h entered from pre alone
+		h.preds.splice(li, 1);
+		for (i in h.ins)
+			if (!i.dead && i.op == Phi) {
+				var args = new Vector<Int>(i.args.length - 1);
+				var k = 0;
+				for (q in 0...i.args.length)
+					if (q != li) args[k++] = i.args[q];
+				i.args = args;
+			}
+		// the guarded block, on h's edge to inLoop
+		var g = new MBlock(id);
+		g.cold = h.cold;
+		g.sealed = g.filled = true;
+		f.blocks.push(g);
+		for (q in 0...ht.targets.length)
+			if (ht.targets[q] == inLoop) ht.targets[q] = g;
+		for (q in 0...h.succs.length)
+			if (h.succs[q] == inLoop) h.succs[q] = g;
+		inLoop.preds[inLoop.preds.indexOf(h)] = g;
+		for (i in gs) {
+			i.block.ins.remove(i);
+			i.block = g;
+			g.ins.push(i);
+		}
+		var j = add(g, Jmp, Void);
+		j.targets = vector(inLoop);
+		g.preds = [h];
+		g.succs = [inLoop];
+		// (the zeros of guarded values on the way out from h)
+		var zero = new Map<Int, Int>();
+		function zeroOf(ty:MTy):Int {
+			var k = (ty : Int);
+			if (!zero.exists(k)) {
+				var t = pre.ins.pop();
+				zero.set(k, add(pre, ty == F64 ? ConstF : Const, ty).id);
+				pre.ins.push(t);
+			}
+			return zero.get(k);
+		}
+		// the values defined in h (also at the latch) or g, read again where
+		// they are used outside their block
+		var defs:Array<{x:MIns, inLatch:Int}> = [];
+		for (i in h.ins)
+			if (!i.dead && i != ht) defs.push({x: i, inLatch: m(i.id)});
+		for (i in gs)
+			defs.push({x: i, inLatch: -1});
+		var nb = 0;
+		for (b in f.blocks)
+			if (b.id >= nb) nb = b.id + 1;
+		var made:Array<MIns> = [];
+		for (d in defs) {
+			var x = d.x.id, home = d.x.block;
+			var used = false;
+			for (b in f.blocks)
+				if (b != home)
+					for (i in b.ins)
+						if (!i.dead && usesVal(i, x)) used = true;
+			if (!used) continue;
+			var ends = MFunc.ints(nb, SsaReader.NONE);
+			ends[home.id] = x;
+			if (d.inLatch >= 0) ends[latch.id] = d.inLatch;
+			var ty = d.x.ty, vty = d.x.vty;
+			var rd = new SsaReader(f.entry, d.inLatch >= 0 ? SsaReader.LAZY : zeroOf(ty), ends, MFunc.ints(nb, SsaReader.NOTSET), b -> {
+				var phi = new MIns(Phi, ty);
+				phi.id = vals.length;
+				vals.push(phi);
+				phi.vty = vty;
+				phi.block = b;
+				made.push(phi);
+				var k = 0;
+				while (k < b.ins.length && b.ins[k].op == Phi)
+					k++;
+				b.ins.insert(k, phi);
+				phi.id;
+			}, (p, args) -> vals[p].args = args);
+			rd.undefOf = () -> throw "hxmc: Opt.guard: " + f.name + ": v" + x + " read where it is not defined";
+			for (b in f.blocks.copy()) {
+				if (b == home) continue;
+				var entry = -1;
+				for (i in b.ins.copy()) {
+					if (i.dead || made.indexOf(i) >= 0) continue;
+					if (i.op == Phi) {
+						for (q in 0...i.args.length)
+							if (i.args[q] == x) {
+								var r = rd.readEnd(b.preds[q]);
+								if (r != x) {
+									var args = i.args.copy();
+									args[q] = r;
+									i.args = args;
+								}
+							}
+						continue;
+					}
+					if (usesVal(i, x)) {
+						if (entry < 0) entry = rd.readEntry(b);
+						if (i.a == x) i.a = entry;
+						if (i.b == x) i.b = entry;
+						if (i.c == x) i.c = entry;
+						if (i.args.indexOf(x) >= 0) i.args = i.args.map(a -> a == x ? entry : a);
+					}
+				}
+			}
+			rd.finish();
+		}
+		// (h's phis, now of one operand, and the phis made: copies where
+		// trivial, then replaced by what they copy)
+		for (i in h.ins)
+			if (!i.dead && i.op == Phi) made.push(i);
+		Ssa.trivialPhis(vals, made);
+		var copies = new Map<Int, Int>();
+		for (p in made)
+			if (!p.dead && p.op == Copy) copies.set(p.id, p.a);
+		inline function c(v:Int):Int {
+			while (v >= 0 && copies.exists(v))
+				v = copies.get(v);
+			return v;
+		}
+		if (Lambda.count(copies) > 0) {
+			for (b in f.blocks)
+				for (i in b.ins) {
+					if (i.dead) continue;
+					if (copies.exists(i.id)) {
+						i.dead = true;
+						continue;
+					}
+					i.a = c(i.a);
+					i.b = c(i.b);
+					i.c = c(i.c);
+					var any = false;
+					for (x in i.args)
+						if (copies.exists(x)) any = true;
+					if (any) i.args = i.args.map(x -> c(x));
+				}
+			for (b in f.blocks)
+				b.ins = b.ins.filter(i -> !copies.exists(i.id));
+		}
+		// (the new values are their own representatives)
+		function grow(t:Vector<Int>):Vector<Int> {
+			if (t == null || t.length >= vals.length) return t;
+			var r = MFunc.iota(vals.length);
+			for (k in 0...t.length)
+				r[k] = t[k];
+			return r;
+		}
+		repl = grow(repl);
+		canon = grow(canon);
 	}
 
 	// whether v is an object just allocated (MemLower.alloc's result: the
@@ -487,6 +1193,7 @@ class Opt {
 							} else known = implied(fc[k], fa[k], fb[k], fv[k], c);
 						}
 						if (known == 0 && c.op == Cmp) known = impliedByShift(c, cfg, fc, fa, fb, fv);
+						if (known == 0 && c.op == Cmp) known = impliedNoWrap(c, fc, fa, fb, fv);
 						// (a span's element check a loop proves: Mem.spanUlt)
 						if (known == 0 && c.op == Cmp && c.imm2 == MIns.SPAN_CHECK && inRange(c, cfg, fc, fa, fb, fv))
 							known = c.imm == (CULt : Int) ? 1 : 2;
@@ -589,6 +1296,65 @@ class Opt {
 		}
 		return decide(cx.cond, lo, hi, cx.k);
 	}
+
+	// Whether c compares x + k (k > 0, 32 bits) with x, the test of an
+	// Int addition's overflow, where a fact bounds x below the largest Int: x <
+	// y (any y) leaves room for k = 1, x < q (a constant) for k <= 2^31 - q;
+	// there x + k does not wrap, so it is above x (a loop's pos + 1 after pos
+	// < length)
+	function impliedNoWrap(c:MIns, fc:Array<Int>, fa:Array<Int>, fb:Array<Int>, fv:Array<Bool>):Int {
+		if (c.a < 0 || c.b < 0 || vals0(c.a).ty != I32) return 0;
+		var cond:Cond = c.imm, x = -1, k = -1.0;
+		inline function addOf(p:Int, q:Int):Bool {
+			var s = vals0(p);
+			var kk = s.op == Add && s.ty == I32 && s.b >= 0 ? intConst(s.b) : null;
+			return kk != null && kk > 0 && sameVal(s.a, q) && {
+				x = q;
+				k = kk;
+				true;
+			};
+		}
+		if (!addOf(c.a, c.b)) {
+			if (!addOf(c.b, c.a)) return 0;
+			cond = switch cond {
+				case CLt: CGt;
+				case CLe: CGe;
+				case CGt: CLt;
+				case CGe: CLe;
+				case o: o;
+			};
+		}
+		var room = 0.0; // (how far below the largest Int x is, at least)
+		for (j in 0...fc.length) {
+			var lt = -1, hiSide = -1;
+			switch [fc[j], fv[j]] {
+				case [CLt, true] | [CGe, false]:
+					lt = fa[j];
+					hiSide = fb[j];
+				case [CGt, true] | [CLe, false]:
+					lt = fb[j];
+					hiSide = fa[j];
+				case [CLe, true] | [CGt, false] if (intConst(fb[j]) != null && sameVal(fa[j], x)):
+					var r = 2147483647.0 - intConst(fb[j]);
+					if (r > room) room = r;
+					continue;
+				case _: continue;
+			}
+			if (lt < 0 || hiSide < 0 || !sameVal(lt, x) || vals0(lt).ty != I32) continue;
+			var q = intConst(hiSide);
+			var r = q != null ? 2147483647.0 - q + 1 : 1.0;
+			if (r > room) room = r;
+		}
+		if (k > room) return 0;
+		return switch cond {
+			case CLt | CLe | CEq: 2;
+			case CGt | CGe | CNe: 1;
+			case _: 0;
+		};
+	}
+
+	inline function vals0(v:Int):MIns
+		return f.vals[v];
 
 	// x cond q for every x in lo .. hi: 1 true, 2 false, 0 either
 	static function decide(cond:Int, lo:Float, hi:Float, q:Float):Int
@@ -1067,12 +1833,101 @@ class Opt {
 		while (y.op == Copy && y.a >= 0)
 			y = f.vals[y.a];
 		if (x == y) return true;
-		return x.op == Const && y.op == Const && x.ty == y.ty && x.sym == null && y.sym == null && x.imm == y.imm && x.imm2 == y.imm2;
+		return x.op == Const && y.op == Const && x.ty == y.ty && x.sym == null && y.sym == null && x.imm == y.imm && x.imm2 == y.imm2
+			|| x.op == SymAddr && y.op == SymAddr && x.sym == y.sym && x.imm == y.imm;
 	}
 
 	function constOf(v:Int):Int {
 		var c = f.vals[v];
 		return c.op == Const && c.ty == I32 && c.sym == null && c.imm >= 0 ? c.imm : -1;
+	}
+
+	function allOnes(v:Int):Bool {
+		var c = f.vals[repl[v]];
+		return c.op == Const && c.sym == null && c.imm == -1 && (c.ty == I32 || c.imm2 == -1);
+	}
+
+	// nonNeg for a back end (x64.Isel: a counter's extension a copy)
+	public function nonNegative(v:Int):Bool {
+		var cfg = f.cfg();
+		cfg.dom();
+		return nonNeg(v, cfg, 0);
+	}
+
+	// Whether v, x + c of a constant c >= 0 and x not negative (nonNegative,
+	// or such a sum), stays below 2^31: x has an upper bound where v is
+	// computed (upperAt) of at most 2^31 - 1 - c (a loop counter's steps,
+	// i += 1 twice a round below i <= 14)
+	public function nonNegativeSum(v:Int):Bool {
+		var cfg = f.cfg();
+		cfg.dom();
+		return nonNegSum(v, cfg, 0);
+	}
+
+	function nonNegSum(v:Int, cfg:Cfg<MBlock>, depth:Int):Bool {
+		var x = f.vals[v];
+		if (x.op != Add || x.ty != I32 || depth > 4 || x.block == null) return false;
+		var c = f.vals[x.b];
+		if (c.op != Const || c.sym != null || c.imm < 0) return false;
+		return (nonNeg(x.a, cfg, depth + 1) || nonNegSum(x.a, cfg, depth + 1)) && upperAt(v, x.block, cfg, 0) != null;
+	}
+
+	// an upper bound of the I32 v where b runs (null: none known, or past
+	// 2^31 - 1): a constant, x + c of a constant c >= 0 (x's bound plus c),
+	// or a branch dominating b that compared v with a constant
+	function upperAt(v:Int, b:MBlock, cfg:Cfg<MBlock>, depth:Int):Null<Float> {
+		var x = f.vals[v];
+		if (x.ty != I32 || depth > 6) return null;
+		if (x.op == Const) return x.sym == null ? x.imm : null;
+		if (x.op == Add) {
+			var c = f.vals[x.b];
+			if (c.op != Const || c.sym != null || c.imm < 0) return null;
+			var u = upperAt(x.a, b, cfg, depth + 1);
+			return u == null || u + c.imm > 2147483647.0 ? null : u + c.imm;
+		}
+		inline function konst(y:Int):Null<Int> {
+			var k = f.vals[y];
+			return k.op == Const && k.sym == null && k.ty == I32 ? k.imm : null;
+		}
+		var idom = cfg.idom;
+		var k = cfg.index(b);
+		while (k > 0) {
+			var y = cfg.rpo[k];
+			if (y.preds.length == 1) {
+				var t = y.preds[0].term();
+				if (t != null && t.op == Br && t.targets[0] != t.targets[1]) {
+					var c = f.vals[t.a];
+					var taken = y == t.targets[0];
+					if (c.op == Cmp && !c.dead) {
+						// (v < K, v <= K, as the branch found them)
+						var lt:Null<Int> = null, le:Null<Int> = null;
+						if (c.a == v && konst(c.b) != null) {
+							var n = konst(c.b);
+							switch (c.imm : Cond) {
+								case CLt: if (taken) lt = n else null;
+								case CLe: if (taken) le = n else null;
+								case CGe: if (!taken) lt = n else null;
+								case CGt: if (!taken) le = n else null;
+								case _:
+							}
+						} else if (c.b == v && konst(c.a) != null) {
+							var n = konst(c.a);
+							switch (c.imm : Cond) {
+								case CGt: if (taken) lt = n else null;
+								case CGe: if (taken) le = n else null;
+								case CLe: if (!taken) lt = n else null;
+								case CLt: if (!taken) le = n else null;
+								case _:
+							}
+						}
+						if (lt != null) return lt - 1.0;
+						if (le != null) return le;
+					}
+				}
+			}
+			k = idom[k];
+		}
+		return null;
 	}
 
 	// Whether v (an I32) is never negative: a constant, or a phi each of
@@ -1085,17 +1940,44 @@ class Opt {
 		switch x.op {
 			case Const:
 				return x.sym == null && x.imm >= 0;
+			// (a byte or 16-bit unit loaded unsigned; x & c, x >>> k of c >= 0, k > 0)
+			case Load:
+				return x.size < 4 && !x.signed;
+			case And:
+				return isNonNegConst(x.a) || isNonNegConst(x.b);
+			case Shr:
+				var k = f.vals[x.b];
+				return k.op == Const && k.sym == null && k.imm & 31 != 0;
 			case Phi:
 				for (a in x.args) {
 					if (a == v) continue;
 					var y = f.vals[a];
 					var one = y.op == Add && (y.a == v && isOne(y.b) || y.b == v && isOne(y.a));
-					if (one ? !belowSome(v, y.block, cfg) : !nonNeg(a, cfg, depth + 1)) return false;
+					// (or the phi plus constants, bounded below 2^31: nonNegSum)
+					if (one ? !belowSome(v, y.block, cfg) : !nonNeg(a, cfg, depth + 1) && !sumOf(a, v, cfg)) return false;
 				}
 				return true;
 			case _:
 				return false;
 		}
+	}
+
+	// whether a is v + c1 + c2 ... of constants >= 0 that stays below 2^31
+	function sumOf(a:Int, v:Int, cfg:Cfg<MBlock>):Bool {
+		var x = f.vals[a];
+		var n = 0;
+		while (x.op == Add && x.ty == I32 && n++ < 4) {
+			var c = f.vals[x.b];
+			if (c.op != Const || c.sym != null || c.imm < 0) return false;
+			if (x.a == v) return x.block != null && upperAt(a, x.block, cfg, 0) != null;
+			x = f.vals[x.a];
+		}
+		return false;
+	}
+
+	inline function isNonNegConst(v:Int):Bool {
+		var c = f.vals[v];
+		return c.op == Const && c.sym == null && c.ty == I32 && c.imm >= 0;
 	}
 
 	inline function isOne(v:Int):Bool {
@@ -1799,6 +2681,8 @@ class Opt {
 					case _: (1 << memClass(i)) | (1 << MOther);
 				}
 			case TlsStore: 1 << tlsClass(i.sym);
+			// (a call whose callee is known: its summary, Effects.call)
+			case Call if (!i.returnsTwice && i.kills != Effects.UNKNOWN): Effects.call(i);
 			// (one during which nothing collects leaves the shadow-stack slots as they are)
 			// (a kernel that writes no static: scalar and thread-local statics
 			// as they were, FuncInfo.writesStatics)
@@ -1812,7 +2696,7 @@ class Opt {
 	// ---- object-level operations
 
 	// every class but immutable memory (what a call may write)
-	static inline var ALL = EVERY & ~(1 << MConst);
+	public static inline var ALL = EVERY & ~(1 << MConst);
 
 	// a field's byte offset (OInfo.loc: an Int's or Bool's is a 4-byte index; MemLower.access)
 	public static inline function fieldOff(o:OInfo):Int
@@ -1857,7 +2741,7 @@ class Opt {
 		return op == VirtualCall || op == ClosureCall || op == AnonCall || op == NewArray || op == NArrayDyn || op == Box || op == Unbox;
 
 	// object-level operations that dereference their first operand (LICM: not null after)
-	static inline function objDeref(op:Op):Bool
+	public static inline function objDeref(op:Op):Bool
 		return switch op {
 			case NullCheck | GetField | SetField | InitField | ArrayLength | ArrayGet | ArraySet | ArrayPush | NArrayLength | NArrayGet | NArraySet | EnumTag: true;
 			case _: false;
@@ -1874,18 +2758,9 @@ class Opt {
 			case _: 0;
 		};
 
-	// the classes an object-level operation writes
+	// the classes an object-level operation writes (Effects), a collection's with them
 	function objKill(i:MIns):Int
-		return switch i.op {
-			case NullCheck | GetField | FieldAddr | EnumTag | TypeTest | ArrayLength | NArrayLength | NArrayGet | InitField | Tag: 0;
-			case Untag if (!i.info.t.match(TRef(_))): 0;
-			case ArrayGet: ptrElem(i.info.t) && !i.info.prechecked ? ALL : 0;
-			case SetField: i.info.t.match(TVoid) ? 0 : (1 << fieldCls(i.info)) | (1 << MField) | (1 << MOther);
-			case AnonStore: FIELD_BITS | (1 << MField) | (1 << MOther);
-			case NArraySet | ArrayInit | NArrayInit: (1 << MElem) | (1 << MOther);
-			case RefStore: EVERY & ~(1 << MConst) & ~(1 << MCallOnly) & ~TLS_BITS;
-			case _: ALL;
-		};
+		return Effects.obj(i) | (Effects.collects(i) ? Effects.GC_KILL : 0);
 
 	// whether v is not null: just allocated, or known on the way here
 	// (condProp's facts: a null test of it, a branch on its comparison with null)
@@ -2042,36 +2917,87 @@ class Opt {
 	static inline var YOUNG_SLOTS = 63;
 
 	// A reference stored into an object allocated since the last point where
-	// a collection may happen (in the block, or one entered only from such a
-	// block) needs no write barrier: the object is young (OInfo.fresh; its
-	// store still publishes what it stores, MIns.release).
+	// a collection may happen needs no write barrier: the object is young
+	// (OInfo.fresh; its store still publishes what it stores, MIns.release).
+	// Which objects are young, forward to a fixed point: what an allocation
+	// adds, a point that may collect empties (Effects.collects: a call of a
+	// function that never collects keeps them), a join keeps what every way
+	// there has, a phi of young objects on each of its edges is one too. A
+	// stored value that is never young (static data: a string literal) needs
+	// none either.
 	function freshTargets() {
 		var cfg = f.cfg();
 		var order = cfg.rpo;
 		var n = order.length;
 		var inOrder = number(order);
-		var outs = MFunc.ints(n, -1);
-		for (k in 0...n) {
+		var vals = f.vals;
+		// per block: the young objects at its end (null: not reached yet)
+		var outs = new Vector<Null<Array<Int>>>(n);
+		inline function young(at:Array<Int>, v:Int):Bool
+			return at.indexOf(v) >= 0;
+		function entry(k:Int):Array<Int> {
 			var b = order[k];
-			var last = -1; // the object allocated since the last collection point
-			if (b.preds.length == 1 && !b.handler) {
-				var p = b.preds[0];
-				if (p.mark == inOrder && p.tmp < k) last = outs[p.tmp];
+			if (b.handler || k == 0) return [];
+			var set:Null<Array<Int>> = null;
+			for (p in b.preds) {
+				if (p.mark != inOrder) return [];
+				var o = outs[p.tmp];
+				if (o == null) continue;
+				set = set == null ? o.copy() : set.filter(v -> o.indexOf(v) >= 0);
 			}
+			if (set == null) return [];
+			// (a phi of young objects, each young on its edge)
 			for (i in b.ins) {
+				if (i.op != Phi) break;
+				if (i.dead || i.ty != I64 || i.args.length != b.preds.length) continue;
+				var all = true;
+				for (q in 0...i.args.length) {
+					var o = outs[b.preds[q].tmp];
+					if (o == null || !young(o, i.args[q]) && i.args[q] != i.id) all = false;
+				}
+				if (all) set.push(i.id);
+			}
+			return set;
+		}
+		function walk(k:Int, apply:Bool):Array<Int> {
+			var set = entry(k);
+			for (i in order[k].ins) {
 				if (i.dead) continue;
-				if (i.op == SetField && last >= 0 && i.a == last && i.info.young) {
+				// (a static value needs no generational barrier, but low latency's deletion
+				// barrier keeps what the store overwrites, whatever it stores)
+				if (apply && i.op == SetField && i.info.young && (young(set, i.a) || !hxmc.ir.Lower.gcLow && neverYoung(vals[i.b]))) {
 					i.args = i.args.slice(0, i.args.length - 2);
 					i.info.young = false;
 					i.info.fresh = true;
 					freshStores++;
 				}
-				if (i.isObj() ? objKill(i) == ALL : i.op == Call && (!i.keepsFrame || i.returnsTwice)) last = -1;
-				if (i.op == New && i.info.n <= YOUNG_SLOTS) last = i.id;
+				if (Effects.collects(i)) set = [];
+				if (i.op == New && i.info.n <= YOUNG_SLOTS) set.push(i.id);
+				else if (i.op == Copy && young(set, i.a)) set.push(i.id);
 			}
-			outs[k] = last;
+			return set;
 		}
+		var changed = true, rounds = 0;
+		while (changed && rounds++ < 8) {
+			changed = false;
+			for (k in 0...n) {
+				var o = walk(k, false);
+				var old = outs[k];
+				if (old == null || old.length != o.length || Lambda.exists(o, v -> old.indexOf(v) < 0)) {
+					outs[k] = o;
+					changed = true;
+				}
+			}
+		}
+		// (not settled: the blocks as they were, a single way in from a young one)
+		if (changed) return;
+		for (k in 0...n)
+			walk(k, true);
 	}
+
+	// a value no collection made: the address of static data
+	static inline function neverYoung(x:MIns):Bool
+		return x.op == SymAddr;
 
 	// A barrier's operands that no other store shares, nor moved out of a
 	// loop, go again: MemLower loads them after the store, as it would
@@ -2106,41 +3032,344 @@ class Opt {
 	// After MemLower: a block that jumps to one only it enters absorbs it,
 	// copies are their operand, dead code goes (no other optimization: the
 	// optimizer ran on object-level Mir)
-	public static function lowered(f:MFunc) {
+	public static function lowered(f:MFunc, arm = false) {
 		var o = new Opt(f);
 		o.simplifyCfg();
 		// (blocks it empties are merged as it goes)
 		o.ifConvert();
 		o.repl = MFunc.iota(f.vals.length);
 		var any = false;
-		for (b in f.blocks)
+		// copies are their operand; a constant made again in its block is the
+		// first (those LICM moved out of a loop's arms together: a 64-bit
+		// mask once, not a register each); x + 0 and the like are x; -1 - x is ~x;
+		// a comparison's c ? 1 : 0 is c, c ? 0 : 1 is c ^ 1
+		for (b in f.blocks) {
+			var consts = new Map<String, Int>();
 			for (i in b.ins)
 				if (i.op == Copy && !i.dead) {
 					o.repl[i.id] = i.a;
 					i.dead = true;
 					any = true;
+				} else if (i.op == Const && !i.dead) {
+					var key = (i.ty : Int) + ":" + i.imm + ":" + i.imm2 + ":" + i.sym;
+					var first = consts.get(key);
+					if (first == null) consts.set(key, i.id) else {
+						o.repl[i.id] = first;
+						i.dead = true;
+						any = true;
+					}
+				} else if ((i.op == Add || i.op == Sub || i.op == Or || i.op == Xor || i.op == Shl || i.op == Shr || i.op == Sar)
+					&& (i.ty == I32 || i.ty == I64) && i.b >= 0 && o.isZero(i.b) && f.vals[i.a].ty == i.ty) {
+					// (x + 0, x - 0, x | 0, x ^ 0, x << 0...: x; a lowering's offset 0)
+					o.repl[i.id] = i.a;
+					i.dead = true;
+					any = true;
+				} else if (i.op == Select && i.ty == I32 && f.vals[i.a].op == Cmp && o.isConst(i.b, 1) && o.isConst(i.c, 0)) {
+					// (c ? 1 : 0 of a comparison c: c; c ? 0 : 1: c ^ 1)
+					o.repl[i.id] = i.a;
+					i.dead = true;
+					any = true;
+				} else if (i.op == Select && i.ty == I32 && f.vals[i.a].op == Cmp && o.isConst(i.b, 0) && o.isConst(i.c, 1)) {
+					i.op = Xor;
+					i.b = i.c;
+					i.c = -1;
+				} else if (i.op == Sub && (i.ty == I32 || i.ty == I64) && o.allOnes(i.a)) {
+					i.op = Not;
+					i.a = i.b;
+					i.b = -1;
 				}
+		}
 		if (any) o.rewrite();
+		// (a rooted local's slot read where paths meet: its value)
+		o.promoteSlots();
+		o.negatedSubs();
+		o.zeroExtensions();
 		o.indexed();
+		if (arm) o.armBases();
+		o.sinkCold();
 		o.dce();
+	}
+
+	// arm64 (no [base + index + displacement]): a load or store in a loop at
+	// an index and a displacement, of a base from outside that loop, takes
+	// base + displacement made before the loop, on its one way in (once per
+	// pair; the outermost loop the base is not in): a table's
+	// rows each a register beside the loop (sBox[0x100 | (x & 0xff)]: ldr
+	// [row, x, lsl 2], not an add and a load each time), as LLVM's. Not in a
+	// loop that calls outside its slow paths: the registers kept across the
+	// calls cost more there (formatter, json, binarytrees +1%)
+	function armBases() {
+		var cfg = f.cfg();
+		cfg.loops();
+		var n = cfg.rpo.length, calls = new haxe.ds.Vector<Bool>(n);
+		for (k in 0...n) {
+			var b = cfg.rpo[k];
+			if (b.cold) continue;
+			for (i in b.ins)
+				if (!i.dead && i.op == Call) {
+					var h = cfg.loopHead[k];
+					while (h >= 0) {
+						calls[h] = true;
+						h = cfg.loopParent[h];
+					}
+					break;
+				}
+		}
+		var vals = f.vals, made = new Map<String, Int>();
+		for (b in f.blocks) {
+			var k = cfg.index(b);
+			if (k < 0 || cfg.loopHead[k] < 0 || calls[cfg.loopHead[k]]) continue;
+			for (i in b.ins) {
+				if (i.dead || i.op != Load && i.op != Store || i.sym != null || i.b < 0 || i.imm == 0 || i.a < 0) continue;
+				var base = vals[i.a];
+				if (base.block == null) continue;
+				var bk = cfg.index(base.block);
+				if (bk < 0 || cfg.inLoop(bk, cfg.loopHead[k])) continue;
+				// the outermost loop around b that the base is not in, and its way in
+				var h = cfg.loopHead[k];
+				while (cfg.loopParent[h] >= 0 && !cfg.inLoop(bk, cfg.loopParent[h]))
+					h = cfg.loopParent[h];
+				var head = cfg.rpo[h], pre:Null<MBlock> = null, one = true;
+				for (p in head.preds) {
+					var pk = cfg.index(p);
+					if (pk >= 0 && cfg.inLoop(pk, h)) continue;
+					if (pre != null) one = false;
+					pre = p;
+				}
+				if (!one || pre == null || pre.succs.length != 1) continue;
+				var key = base.id + ":" + i.imm + ":" + pre.id, n = made.get(key);
+				if (n == null) {
+					var c = new MIns(Const, I64);
+					c.id = vals.length;
+					vals.push(c);
+					c.imm = i.imm;
+					c.imm2 = i.imm < 0 ? -1 : 0;
+					var x = new MIns(Add, I64);
+					x.id = vals.length;
+					vals.push(x);
+					x.a = base.id;
+					x.b = c.id;
+					var ins = pre.ins, at = ins.length - 1;
+					c.block = x.block = pre;
+					ins.insert(at, x);
+					ins.insert(at, c);
+					made.set(key, n = x.id);
+				}
+				i.a = n;
+				i.imm = 0;
+			}
+		}
+		if (repl != null && repl.length < vals.length) {
+			var r = MFunc.iota(vals.length);
+			for (k in 0...repl.length)
+				r[k] = repl[k];
+			repl = r;
+		}
+	}
+
+	// x - k of a 64-bit k no instruction takes as an immediate: x + -k, -k
+	// made beside k (where LICM left it), which x86-64 adds by lea into
+	// another register (Emit: mov d, x; add d, r) where a subtraction takes a
+	// copy and a sub (a SWAR test's x - 0x0101...01)
+	function negatedSubs() {
+		var vals = f.vals;
+		var made = new Map<Int, Int>();
+		for (b in f.blocks)
+			for (i in b.ins) {
+				if (i.dead || i.op != Sub || i.ty != I64 || i.b < 0) continue;
+				var k = vals[i.b];
+				if (k.op != Const || k.sym != null || k.ty != I64 || k.dead || k.block == null) continue;
+				// (a sign-extended 32-bit immediate: lea already)
+				if (k.imm2 == (k.imm < 0 ? -1 : 0)) continue;
+				var n = made.get(k.id);
+				if (n == null) {
+					var v = haxe.Int64.neg(haxe.Int64.make(k.imm2, k.imm));
+					var x = new MIns(Const, I64);
+					x.id = vals.length;
+					vals.push(x);
+					x.imm = v.low;
+					x.imm2 = v.high;
+					x.block = k.block;
+					k.block.ins.insert(k.block.ins.indexOf(k) + 1, x);
+					n = x.id;
+					made.set(k.id, n);
+				}
+				i.op = Add;
+				i.b = n;
+			}
+		// (the new constants are their own representatives)
+		if (repl != null && repl.length < vals.length) {
+			var r = MFunc.iota(vals.length);
+			for (k in 0...repl.length)
+				r[k] = repl[k];
+			repl = r;
+		}
+	}
+
+	// (x << 32) >>> c, of c 29 to 32 and x a 32-bit value extended (Haxe's
+	// unsigned conversion, a compressed reference decoded by hand: GcCore):
+	// x's zero extension shifted left by 32 - c, which x86-64 makes without
+	// the shifts or as an address's scale 8 (MemLower.decompress's form)
+	function zeroExtensions() {
+		inline function count(v:Int):Int {
+			var c = f.vals[v];
+			return c.op == Const && c.sym == null ? c.imm : -1;
+		}
+		for (b in f.blocks) {
+			var k = 0;
+			while (k < b.ins.length) {
+				var i = b.ins[k++];
+				if (i.op != Shr || i.ty != I64 || i.dead) continue;
+				var c = count(i.b), s = f.vals[i.a];
+				if (c < 29 || c > 32 || s.op != Shl || count(s.b) != 32) continue;
+				var x = f.vals[s.a];
+				if ((x.op != SExt && x.op != ZExt) || f.vals[x.a].ty != I32) continue;
+				inline function ins(op:Op, ty:MTy):MIns {
+					var n = new MIns(op, ty);
+					n.id = f.vals.length;
+					f.vals.push(n);
+					n.block = b;
+					b.ins.insert(k++ - 1, n);
+					return n;
+				}
+				if (c == 32) {
+					i.op = ZExt;
+					i.a = x.a;
+					i.b = -1;
+					continue;
+				}
+				var z = ins(ZExt, I64), n = ins(Const, I32);
+				z.a = x.a;
+				n.imm = 32 - c;
+				i.op = Shl;
+				i.a = z.id;
+				i.b = n.id;
+			}
+		}
 	}
 
 	// an access at x + y, of no index: at base x, index y (as Mem's raw
 	// accesses make it, which the back ends encode in the access; a span's
-	// element at a sub's start, hxmc.rt.Bytes' accessors)
+	// element at a sub's start, hxmc.rt.Bytes' accessors); an index y << k
+	// (k of 1 to 3) or y * 2^k at scale 1: index y at scale 2^k (a reference
+	// store's element, whose shifted index its barrier's address shares; a
+	// span's word read at a unit's index)
+	// An index sext(x + c) or sext(x | c), of x in 0...m and a constant c
+	// with m + c below 2^31 (and, for the or, c's bits above x's): index
+	// sext(x), displacement c times the scale (a table's row, sBox[0x100 |
+	// (x & 0xff)]: [base + x*4 + 0x400], no or, add or extension of its own)
 	function indexed() {
+		for (b in f.blocks) {
+			var k = 0;
+			while (k < b.ins.length) {
+				var i = b.ins[k++];
+				if ((i.op == Load || i.op == Store) && !i.dead && i.sym == null && i.b >= 0) {
+					var s = f.vals[i.b];
+					if (s.op != SExt) continue;
+					var v = f.vals[s.a];
+					if (v.op != Add && v.op != Or) continue;
+					var c = constOf(v.b);
+					if (c < 0) continue;
+					var m = upTo(v.a), span = 1;
+					while (span <= m)
+						span <<= 1;
+					if (m < 0 || m + c > 0x7fffffff || v.op == Or && c & (span - 1) != 0 || c * i.imm2 > 0x3fffffff - i.imm) continue;
+					var x = new MIns(SExt, I64);
+					x.id = f.vals.length;
+					f.vals.push(x);
+					x.block = b;
+					x.a = v.a;
+					b.ins.insert(k++ - 1, x);
+					i.b = x.id;
+					i.imm += c * i.imm2;
+				}
+			}
+		}
 		for (b in f.blocks)
 			for (i in b.ins)
-				if ((i.op == Load || i.op == Store) && !i.dead && i.b < 0 && i.sym == null) {
-					var x = f.vals[i.a];
-					if (x.op != Add || x.ty != I64 || x.dead) continue;
-					var l = f.vals[x.a], r = f.vals[x.b];
-					if (l.op == Const || r.op == Const || l.ty != I64 || r.ty != I64) continue;
-					i.a = x.a;
-					i.b = x.b;
-					i.imm2 = 1;
+				if ((i.op == Load || i.op == Store) && !i.dead && i.sym == null) {
+					if (i.b < 0) {
+						var x = f.vals[i.a];
+						if (x.op != Add || x.ty != I64 || x.dead) continue;
+						var l = f.vals[x.a], r = f.vals[x.b];
+						if (l.op == Const || r.op == Const || l.ty != I64 || r.ty != I64) continue;
+						// (the scaled operand the index)
+						var sx = r.op == Shl || r.op == Mul || l.op != Shl && l.op != Mul;
+						i.a = sx ? x.a : x.b;
+						i.b = sx ? x.b : x.a;
+						i.imm2 = 1;
+					}
+					var s = f.vals[i.b];
+					if (i.imm2 != 1 || s.op != Shl && s.op != Mul || s.ty != I64 || f.vals[s.a].ty != I64) continue;
+					var k = f.vals[s.b];
+					if (k.op != Const || k.sym != null || k.imm2 != 0) continue;
+					var scale = s.op == Shl ? (k.imm >= 1 && k.imm <= 3 ? 1 << k.imm : 0) : k.imm == 2 || k.imm == 4 || k.imm == 8 ? k.imm : 0;
+					if (scale == 0) continue;
+					i.b = s.a;
+					i.imm2 = scale;
 				}
 	}
+
+	// the largest an Int v can be when it is never negative (-1: unknown): a
+	// constant, x & a constant, x >>> a constant, a byte or 16-bit unit loaded
+	public function upTo(v:Int):Int {
+		var x = f.vals[v];
+		if (x.ty != I32) return -1;
+		return switch x.op {
+			case Const: x.sym == null && x.imm >= 0 ? x.imm : -1;
+			case And:
+				var a = constOf(x.a), b = constOf(x.b);
+				a >= 0 && b >= 0 ? (a < b ? a : b) : a >= 0 ? a : b;
+			case Shr:
+				var k = constOf(x.b);
+				k >= 1 && k <= 31 ? (1 << (32 - k)) - 1 : -1;
+			case Load: x.size < 4 && !x.signed ? (1 << (8 * x.size)) - 1 : -1;
+			case _: -1;
+		}
+	}
+
+	// A cheap pure value whose uses are all in one slow-path block, other than
+	// its own, moves there (before its first use): a reference store's slot
+	// address, which only the barrier's slow call reads, is computed there
+	// and holds no register across the fast path. Rounds: what only the
+	// moved value used follows it.
+	function sinkCold() {
+		for (_ in 0...4) {
+			var useBlock = new Vector<MBlock>(f.vals.length), many = new Vector<Bool>(f.vals.length);
+			for (b in f.blocks)
+				for (i in b.ins) {
+					inline function use(x:Int)
+						if (x >= 0) {
+							if (i.op == Phi || useBlock[x] != null && useBlock[x] != b) many[x] = true;
+							useBlock[x] = b;
+						}
+					use(i.a);
+					use(i.b);
+					use(i.c);
+					for (x in i.args)
+						use(x);
+				}
+			var moved = false;
+			for (b in f.blocks) {
+				if (b.cold) continue;
+				var k = b.ins.length;
+				while (k-- > 0) {
+					var i = b.ins[k], to = useBlock[i.id];
+					if (many[i.id] || to == null || !to.cold || to.handler || to == b || i.op == Const || !speculable(i)) continue;
+					b.ins.splice(k, 1);
+					var at = 0;
+					while (!usesVal(to.ins[at], i.id)) at++;
+					to.ins.insert(at, i);
+					i.block = to;
+					moved = true;
+				}
+			}
+			if (!moved) break;
+		}
+	}
+
+	static function usesVal(i:MIns, v:Int):Bool
+		return i.a == v || i.b == v || i.c == v || i.args.indexOf(v) >= 0;
 
 	// ---- if-conversion
 
@@ -2247,18 +3476,30 @@ class Opt {
 	// the memory versions: per block in reverse postorder, from its
 	// predecessors' (a loop header: new versions of what the loop writes),
 	// through its instructions; recorded per load
+	// Each class has two versions: its loads of Ints, Floats and vectors read
+	// the first, its loads that may yield a reference (I64) the second, which
+	// a point that may collect renews too (Effects: a reference read before a
+	// collection is not valid after it unless rooted)
+	inline function refLoad(i:MIns, c:Int):Int
+		return i.ty == I64 && c != MConst ? c + NCLS : c;
+
 	function versions(cfg:Cfg<MBlock>) {
 		var order = cfg.rpo;
 		var n = order.length;
 		cfg.loops();
 		var inOrder = number(order);
-		// per block: the classes it writes
+		// per block: the classes it writes, whether it may collect
 		var kill = new Vector<Int>(n);
+		var gc = new Vector<Bool>(n);
 		for (k in 0...n) {
-			var m = 0;
+			var m = 0, g = false;
 			for (i in order[k].ins)
-				if (!i.dead) m |= killMask(i);
+				if (!i.dead) {
+					m |= killMask(i);
+					if (!g && Effects.collects(i)) g = true;
+				}
 			kill[k] = m;
+			gc[k] = g;
 		}
 		// per loop header: the classes its loop writes (Cfg's loops: the
 		// blocks that reach a back edge without passing the header, the inner
@@ -2267,65 +3508,102 @@ class Opt {
 		// latch and the calls in it)
 		var head = cfg.loopHead, parent = cfg.loopParent;
 		var loopKill = MFunc.ints(n, 0);
+		var loopGc = new Vector<Bool>(n);
 		for (k in 0...n)
-			if (head[k] >= 0) loopKill[head[k]] |= kill[k];
+			if (head[k] >= 0) {
+				loopKill[head[k]] |= kill[k];
+				if (gc[k]) loopGc[head[k]] = true;
+			}
 		var h = n;
 		while (h-- > 0)
-			if (head[h] == h && parent[h] >= 0) loopKill[parent[h]] |= loopKill[h];
+			if (head[h] == h && parent[h] >= 0) {
+				loopKill[parent[h]] |= loopKill[h];
+				if (loopGc[h]) loopGc[parent[h]] = true;
+			}
 		var outs = new Vector<Vector<Int>>(n);
 		for (k in 0...n) {
 			var b = order[k];
 			var v:Vector<Int> = null;
 			var loop = false;
 			var entered = false;
-			var mixed = 0; // classes the forward predecessors disagree on, or the loop writes
+			// classes the forward predecessors disagree on, or the loop writes
+			// (mixed: first versions, with the second; mixedRef: second ones only)
+			var mixed = 0, mixedRef = 0;
 			for (p in b.preds) {
 				if (p.mark != inOrder) continue;
 				var pk = p.tmp;
 				if (pk >= k) {
 					loop = true;
-					// (an edge back from a block the header does not dominate: a
-					// way into the cycle other than this block)
+					// (a way into the cycle other than this block)
 					if (!cfg.dominates(k, pk)) entered = true;
 					continue;
 				}
 				var o = outs[pk];
 				if (v == null) v = o.copy() else
-					for (c in 0...NCLS)
+					for (c in 0...NCLS) {
 						if (v[c] != o[c]) mixed |= 1 << c;
+						if (v[c + NCLS] != o[c + NCLS]) mixedRef |= 1 << c;
+					}
 			}
 			// (a way into the loop other than its header: every class)
-			if (loop) mixed |= entered ? -1 : loopKill[k];
+			if (loop) {
+				mixed |= entered ? -1 : loopKill[k];
+				if (entered || loopGc[k]) mixedRef = -1;
+			}
 			if (v == null || b.handler) {
-				v = new Vector<Int>(NCLS);
-				for (c in 0...NCLS)
+				v = new Vector<Int>(NV);
+				for (c in 0...NV)
 					v[c] = next++;
 			} else {
-				for (c in 0...NCLS)
+				for (c in 0...NCLS) {
 					if (mixed & (1 << c) != 0) v[c] = next++;
+					if ((mixed | mixedRef) & (1 << c) != 0) v[c + NCLS] = next++;
+				}
 			}
 			for (i in b.ins) {
 				if (i.dead) continue;
-				if (i.op == Load) ver[i.id] = v[memClass(i)] else if (i.op == TlsLoad) ver[i.id] = v[tlsClass(i.sym)] else if (i.isObj()) {
+				if (i.op == Load) ver[i.id] = v[refLoad(i, memClass(i))] else if (i.op == TlsLoad) ver[i.id] = v[tlsClass(i.sym)] else if (i.isObj()) {
 					var c = objLoadClass(i);
-					if (c >= 0) ver[i.id] = v[c];
+					if (c >= 0) ver[i.id] = v[refLoad(i, c)];
 				}
 				var m = killMask(i);
 				if (m != 0)
 					for (c in 0...NCLS)
-						if (m & (1 << c) != 0) v[c] = next++;
+						if (m & (1 << c) != 0) {
+							v[c] = next++;
+							v[c + NCLS] = next++;
+						}
+				if (Effects.collects(i))
+					for (c in 0...NCLS)
+						if (c != MConst) v[c + NCLS] = next++;
 				// (a store: the version it leaves its memory in, that of the loads it can answer)
-				if (i.op == Store) ver[i.id] = v[memClass(i)] else if (objStore(i)) ver[i.id] = v[storeCls(i)];
+				if (i.op == Store) ver[i.id] = v[refStore(i, memClass(i), i.c)] else if (objStore(i)) ver[i.id] = v[refStore(i, storeCls(i), storedValue(i))];
 			}
 			outs[k] = v;
 		}
 	}
+
+	// (a store's version: that of the loads of its value's type)
+	inline function refStore(i:MIns, c:Int, x:Int):Int
+		return x >= 0 && f.vals[res(x)].ty == I64 && c != MConst ? c + NCLS : c;
 
 	// operands compared as values: constants and addresses of the same thing are equal
 	var canon:Vector<Int>;
 
 	inline function cres(x:Int):Int
 		return x < 0 ? x : canon[res(x)];
+
+	// a symbol's address plus constants: an address of its own (fold), before
+	// the memory classes of accesses (their displacements) and canonicalize
+	function symAddrs() {
+		var again = true;
+		while (again) {
+			again = false;
+			for (b in f.blocks)
+				for (i in b.ins)
+					if (!i.dead && (i.op == Add || i.op == Sub) && i.ty == I64 && i.a >= 0 && f.vals[res(i.a)].op == SymAddr && fold(i)) again = true;
+		}
+	}
 
 	function canonicalize() {
 		canon = MFunc.iota(f.vals.length);
@@ -2461,6 +3739,20 @@ class Opt {
 							continue;
 						}
 					}
+					// (an Int converted to a Float and back: the Int; to an I64: extended)
+					if (op == F2I && i.a >= 0) {
+						var w = vals[res(i.a)];
+						if (w.op == I2F && w.a >= 0 && vals[res(w.a)].ty == I32) {
+							if (i.ty == I32) {
+								repl[i.id] = res(w.a);
+								i.dead = true;
+								continue;
+							}
+							i.op = SExt;
+							i.a = res(w.a);
+							op = SExt;
+						}
+					}
 					// (comparisons are recomputed: they fuse with their branch;
 					// those of constants are folded)
 					if (op == Cmp) {
@@ -2469,9 +3761,12 @@ class Opt {
 					}
 					// (a division may trap: not pure, but of constants folded)
 					if ((op == UDiv || op == URem) && fold(i)) continue;
-					if (!(pure(op) || op == Load || op == TlsLoad || objPure(op) || objLoadClass(i) >= 0)) continue;
-					// (a vector constant folded is still numbered: one for its copies)
-					if (fold(i) && i.op != VConst) continue;
+					// (a 64-bit constant no instruction takes as an immediate: one
+					// register for its copies where one is made before them)
+					if (!(pure(op) || op == Load || op == TlsLoad || objPure(op) || objLoadClass(i) >= 0 || wide(i))) continue;
+					// (a vector constant or a symbol's address folded is still
+					// numbered: one for its copies, which then compare equal)
+					if (fold(i) && i.op != VConst && i.op != SymAddr) continue;
 					var h = hash(i);
 					h = (h ^ (h >>> 15)) * 0x2c1b3c6d;
 					var bk = (h ^ (h >>> 12)) & mask;
@@ -2541,7 +3836,33 @@ class Opt {
 			i.a = i.b = i.c = -1;
 			return true;
 		}
+		// (x >>> k) | (x << (w - k)), of constants known once inlined (MirBuild's
+		// rotation saw a parameter): x rotated right by k (not a constant: numbered)
+		inline function rotation(s:MIns, l:MIns):Bool {
+			var w = i.ty == I64 ? 64 : 32;
+			var k = s.op == Shr && l.op == Shl && s.ty == i.ty && l.ty == i.ty && res(s.a) == res(l.a) ? f.vals[res(s.b)] : null;
+			var m = k == null ? null : f.vals[res(l.b)];
+			if (k == null || !plain(k) || !plain(m) || k.imm <= 0 || k.imm >= w || m.imm != w - k.imm) return false;
+			i.op = Rotr;
+			i.a = res(s.a);
+			i.b = res(s.b);
+			return true;
+		}
 		switch i.op {
+			case Or if ((i.ty == I32 || i.ty == I64) && y != null && (rotation(x, y) || rotation(y, x))):
+				return false;
+			// (a symbol's address plus a constant: the address sym + imm, made
+			// where used, as the symbol's is, instead of a register's worth
+			// across the function; a field of a @:hxmc.bss block)
+			case Add | Sub if (i.ty == I64 && x.op == SymAddr && plain(y) && y.imm2 == (y.imm < 0 ? -1 : 0)):
+				var d = haxe.Int64.ofInt(x.imm) + (i.op == Add ? haxe.Int64.ofInt(y.imm) : -haxe.Int64.ofInt(y.imm));
+				if (d.high != (d.low < 0 ? -1 : 0) || d.low < -0x40000000 || d.low > 0x40000000) return false;
+				i.op = SymAddr;
+				i.sym = x.sym;
+				i.imm = d.low;
+				i.imm2 = 0;
+				i.a = i.b = i.c = -1;
+				return true;
 			case Add | Sub | Mul | And | Or | Xor | Shl | Sar | Shr if (i.ty == I32 && plain(x) && plain(y)):
 				var a = x.imm, b = y.imm;
 				return set(switch i.op {
@@ -2577,6 +3898,53 @@ class Opt {
 				if (a < 0 || b <= 0) return false;
 				var r = i.op == UDiv ? a / b : a % b;
 				return set(r.low, i.ty == I64 ? r.high : 0);
+			// (a symbol's or a frame slot's address is not null: a string
+			// literal's null test in an equality)
+			case Cmp if ((i.imm == (CEq : Int) || i.imm == (CNe : Int)) && y != null
+				&& ((x.op == SymAddr || x.op == StackAddr) && plain(y) && y.imm == 0 && y.imm2 == 0
+					|| (y.op == SymAddr || y.op == StackAddr) && plain(x) && x.imm == 0 && x.imm2 == 0)):
+				return set(i.imm == (CNe : Int) ? 1 : 0, 0);
+			// (a Float that is an Int converted: no NaN, in the Int range; two
+			// such compare as their Ints, one against a constant outside the range
+			// or itself is decided: Std.int's range test, MirBuild.f2i)
+			case Cmp if (i.imm >= (FEq : Int) && y != null && (isIntF(x) || isIntF(y))):
+				var c:Cond = i.imm;
+				if (res(i.a) == res(i.b))
+					return set(c == FEq || c == FLe || c == FGe ? 1 : 0, 0);
+				if (isIntF(x) && isIntF(y)) {
+					i.a = res(x.a);
+					i.b = res(y.a);
+					i.imm = switch c {
+						case FEq: CEq;
+						case FNe: CNe;
+						case FLt: CLt;
+						case FLe: CLe;
+						case FGt: CGt;
+						case _: CGe;
+					};
+					return false;
+				}
+				var k = isIntF(x) ? y : x;
+				if (k.op != ConstF || k.f != k.f) return false;
+				// (the Int's range against the constant, the Int on the left)
+				if (!isIntF(x))
+					c = switch c {
+						case FLt: FGt;
+						case FGt: FLt;
+						case FLe: FGe;
+						case FGe: FLe;
+						case o: o;
+					};
+				var lo = -2147483648.0, hi = 2147483647.0, v = k.f;
+				var r = switch c {
+					case FLt: hi < v ? 1 : lo >= v ? 0 : -1;
+					case FLe: hi <= v ? 1 : lo > v ? 0 : -1;
+					case FGt: lo > v ? 1 : hi <= v ? 0 : -1;
+					case FGe: lo >= v ? 1 : hi < v ? 0 : -1;
+					case FEq: v < lo || v > hi || v != Math.ffloor(v) ? 0 : -1;
+					case _: v < lo || v > hi || v != Math.ffloor(v) ? 1 : -1;
+				};
+				return r >= 0 ? set(r, 0) : false;
 			case Cmp if (plain(x) && plain(y) && x.ty == y.ty && i.imm < (FEq : Int)):
 				// (signed and unsigned order of two words, 32 or 64 bits)
 				var a = x.ty == I64 ? haxe.Int64.make(x.imm2, x.imm) : haxe.Int64.ofInt(x.imm);
@@ -2616,6 +3984,35 @@ class Opt {
 				i.imm = i.imm2 = 0;
 				i.a = i.b = i.c = -1;
 				return true;
+			// (an Int extended and masked to its 32 bits: zero-extended, a
+			// 32-bit move; a NaN-boxed int's payload)
+			case And if (i.ty == I64 && (x.op == SExt || x.op == ZExt) && x.a >= 0 && f.vals[res(x.a)].ty == I32 && plain(y) && y.imm == -1 && y.imm2 == 0):
+				i.op = ZExt;
+				i.a = res(x.a);
+				i.b = -1;
+				return true;
+			// (values of known bounds, a byte loaded, a mask, a choice of
+			// such: charCodeAt's -1 or byte; compared where the bounds decide)
+			case Cmp if (y != null && i.imm < (FEq : Int) && x.ty == y.ty && x.ty != F64):
+				if (!range(i.a, 0)) return false;
+				var xl = rlo, xh = rhi;
+				if (!range(i.b, 0)) return false;
+				var yl = rlo, yh = rhi;
+				var c:Cond = i.imm;
+				// (unsigned: as signed where both are not negative)
+				if (c == CULt || c == CULe || c == CUGt || c == CUGe) {
+					if (xl < 0 || yl < 0) return false;
+					c = c == CULt ? CLt : c == CULe ? CLe : c == CUGt ? CGt : CGe;
+				}
+				var r = switch c {
+					case CEq: xh < yl || xl > yh ? 0 : xl == xh && yl == yh && xl == yl ? 1 : -1;
+					case CNe: xh < yl || xl > yh ? 1 : xl == xh && yl == yh && xl == yl ? 0 : -1;
+					case CLt: xh < yl ? 1 : xl >= yh ? 0 : -1;
+					case CLe: xh <= yl ? 1 : xl > yh ? 0 : -1;
+					case CGt: xl > yh ? 1 : xh <= yl ? 0 : -1;
+					case _: xl >= yh ? 1 : xh < yl ? 0 : -1;
+				};
+				return r >= 0 ? set(r, 0) : false;
 			case SExt if (plain(x) && x.ty == I32 && i.ty == I64):
 				return set(x.imm, x.imm < 0 ? -1 : 0);
 			case ZExt if (plain(x) && x.ty == I32 && i.ty == I64):
@@ -2636,6 +4033,52 @@ class Opt {
 				return false;
 		}
 	}
+
+	// the bounds of a value, where known (range: into rlo and rhi, signed,
+	// both in 32 bits): constants, loads of 1 or 2 bytes, masks, extensions
+	// of those and choices of them (Select, Phi: a few deep, so a loop's
+	// phi through its own back edge is unknown)
+	var rlo = 0;
+	var rhi = 0;
+
+	function range(v:Int, depth:Int):Bool {
+		if (v < 0 || depth > 4) return false;
+		var x = f.vals[res(v)];
+		inline function is(lo:Int, hi:Int):Bool {
+			rlo = lo;
+			rhi = hi;
+			return true;
+		}
+		return switch x.op {
+			case Const if (x.sym == null && (x.ty == I32 || x.ty == I64 && x.imm2 == (x.imm < 0 ? -1 : 0))): is(x.imm, x.imm);
+			case Load if (x.size == 1): x.signed ? is(-128, 127) : is(0, 255);
+			case Load if (x.size == 2): x.signed ? is(-32768, 32767) : is(0, 65535);
+			case Copy: range(x.a, depth + 1);
+			case SExt if (x.ty == I64 && x.a >= 0 && f.vals[res(x.a)].ty == I32): range(x.a, depth + 1);
+			case ZExt if (x.ty == I64 && x.a >= 0 && f.vals[res(x.a)].ty == I32): range(x.a, depth + 1) && rlo >= 0;
+			case And if (x.b >= 0 && f.vals[res(x.b)].op == Const && f.vals[res(x.b)].sym == null && f.vals[res(x.b)].imm >= 0 && f.vals[res(x.b)].imm2 == 0):
+				var m = f.vals[res(x.b)].imm;
+				range(x.a, depth + 1) && rlo >= 0 && rhi < m ? true : is(0, m);
+			case Select if (x.ty == I32 || x.ty == I64):
+				if (!range(x.b, depth + 1)) return false;
+				var lo = rlo, hi = rhi;
+				if (!range(x.c, depth + 1)) return false;
+				is(rlo < lo ? rlo : lo, rhi > hi ? rhi : hi);
+			case Phi if ((x.ty == I32 || x.ty == I64) && x.args.length > 0):
+				var lo = 0, hi = 0;
+				for (k in 0...x.args.length) {
+					if (!range(x.args[k], depth + 1)) return false;
+					if (k == 0 || rlo < lo) lo = rlo;
+					if (k == 0 || rhi > hi) hi = rhi;
+				}
+				is(lo, hi);
+			case _: false;
+		};
+	}
+
+	// an Int converted to a Float (I2F of an I32: exact, never NaN)
+	inline function isIntF(v:MIns):Bool
+		return v.op == I2F && v.a >= 0 && f.vals[res(v.a)].ty == I32;
 
 	function rewrite() {
 		for (b in f.blocks)

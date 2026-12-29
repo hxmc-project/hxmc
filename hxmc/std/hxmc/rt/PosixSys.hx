@@ -150,14 +150,26 @@ class PosixSys {
 	}
 
 	@:hxmc.unsafe(gc) public static function command(cmd:String):Int {
+		var r = system(cmd);
+		if (r == -1) return -1;
+		return (r & 0x7f) == 0 ? (r >> 8) & 0xff : 128 + (r & 0x7f);
+	}
+
+	// as command, but a command a signal ended gives 256 + the signal
+	@:hxmc.unsafe(gc) public static function commandStatus(cmd:String):Int {
+		var r = system(cmd);
+		if (r == -1) return -1;
+		return (r & 0x7f) == 0 ? (r >> 8) & 0xff : 256 + (r & 0x7f);
+	}
+
+	@:hxmc.unsafe(gc) static function system(cmd:String):Int {
 		var c = cstr(cmd);
 		Posix.fflush(Ptr.nil());
 		var region = Leaf.rt_blocking_enter();
 		var r = Posix.system(c); // c is malloc'ed: no heap address
 		Regions.end(region);
 		LibC.free(c);
-		if (r == -1) return -1;
-		return (r & 0x7f) == 0 ? (r >> 8) & 0xff : 128 + (r & 0x7f);
+		return r;
 	}
 
 	// Windows runs cmd with args without a shell; here -2: Sys.command quotes
@@ -373,7 +385,11 @@ class PosixSys {
 		var p = cstr(path);
 		var fd = Posix.open(p, oCloexec(), 0);
 		LibC.free(p);
-		if (fd < 0) return null;
+		return fd < 0 ? null : readAll(fd);
+	}
+
+	// the bytes of fd from where it is to its end, then fd closed; null on an error
+	@:hxmc.unsafe(gc) static function readAll(fd:Int):Dynamic {
 		// read into malloc'ed memory first: the size may not be known (pipes)
 		var cap = 65536, n = 0;
 		var st = Mem.stack(256);
@@ -399,6 +415,26 @@ class PosixSys {
 		LibC.memcpy(Bytes.bytes(b), buf, n);
 		LibC.free(buf);
 		return b;
+	}
+
+	// hxmc.MappedFile's: a regular file's bytes mapped (Os.mapFile), else
+	// read from the descriptor it opened (readAll: a pipe, whose data would
+	// be lost by opening it again, a small or empty file, as /proc's report
+	// themselves, one mmap refuses), or read from the start with compressed
+	// references, whose fields reach no address above 32 GB, and the heap
+	// takes what is below
+	@:hxmc.unsafe(gc) public static function fileMap(path:String):Dynamic {
+		if (Gc.compactRefs()) return fileContent(path);
+		var p = cstr(path);
+		var fd = Posix.open(p, oCloexec(), 0);
+		LibC.free(p);
+		if (fd < 0) return null;
+		var st = Mem.stack(256);
+		var n:I64 = doFstat(fd, Span.unsafeOf((st : Ptr<UInt8>), 256)) == 0 && isReg(stMode(st)) ? stSize(st) : 0;
+		var d = Os.mappable(n) ? Os.mapFile(fd, n) : Ptr.nil();
+		if (d.isNull()) return readAll(fd);
+		Posix.close(fd);
+		return Bytes.external(d, n.toInt());
 	}
 
 	@:hxmc.unsafe(gc) public static function fileSave(path:String, b:Dynamic, append:Bool):Bool {
@@ -650,6 +686,27 @@ class PosixSys {
 			break;
 		}
 		return exitCode(Mem.getI32(st, 0));
+	}
+
+	// SIGINT and SIGQUIT ignored, as system() does while it waits, until as
+	// many calls with false give them back their handlers (the count under
+	// the descriptor lock, held only for this)
+	static var interruptsIgnoredCount:Int;
+	static var savedSigint:Ptr;
+	static var savedSigquit:Ptr;
+
+	@:hxmc.unsafe public static function interruptsIgnored(ignore:Bool):Void {
+		Threads.lockSafe(Gc.fdLock);
+		if (ignore) {
+			if (interruptsIgnoredCount++ == 0) {
+				savedSigint = Posix.signal(2, Ptr.ofI64(1)); // SIG_IGN
+				savedSigquit = Posix.signal(3, Ptr.ofI64(1));
+			}
+		} else if (--interruptsIgnoredCount == 0) {
+			Posix.signal(2, savedSigint);
+			Posix.signal(3, savedSigquit);
+		}
+		Os.unlock(Gc.fdLock);
 	}
 
 	@:hxmc.kernel public static function processKill(pid:Int):Void

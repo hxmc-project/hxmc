@@ -110,6 +110,18 @@ class Gc {
 
 	// ---- the nursery: [rt_young_start, rt_young_end), fixed between collections
 	@:hxmc.export("rt_young_start") static var youngStart:Ptr;
+	// (-D hxmc.gc=low-latency: 1 while the old space is being marked, read by
+	// every reference store's deletion barrier, MemLower.markBarrier)
+	@:hxmc.export("rt_marking") static var marking:Int;
+	// (low-latency: the roots marked rather than forwarded, Mark.major; the
+	// sweeps after a mark, whose survivors are marked and stay where they are)
+	static var markRoots:Bool;
+	static var markSweep:Bool;
+
+	// -D hxmc.gc=low-latency: the old space's objects never move, a major
+	// collection marks (Mark)
+	static inline function low():Bool
+		return #if (hxmc.gc == "low-latency") true #else false #end;
 	@:hxmc.export("rt_young_end") static var youngEnd:Ptr;
 	@:hxmc.export("hxmc_young_next") static var youngNext:Ptr; // the free part: TLABs are taken from here
 	static var youngDirty:Ptr; // the nursery above this holds zeros (never used since fresh or released)
@@ -144,6 +156,7 @@ class Gc {
 	// or the region (regionBytes)
 	static var growth:Int;
 	static var growthMult:Int;
+	static var limitFloor:I64; // RT_OLD_FLOOR_MB (64): the least limit after a major collection (tests: collections more often)
 	static var prevLive:I64; // what the previous major collection left live
 	static var ramBytes:I64; // physical memory (Linux; 0: unknown)
 	static var oldStart:Ptr;
@@ -193,6 +206,26 @@ class Gc {
 	@:hxmc.threadLocal("rt_cstack_hi") static var cstackHi:Ptr;
 
 	@:hxmc.export("rt_globals") static var globals:Ptr;
+	// root ranges a program registered (addRootRange): base and count cell
+	static inline var MAX_RANGES = 8;
+	static var ranges:Ptr;
+	static var nranges = 0;
+
+	// The words [base, base + 8 * count) are roots of the collector, as the
+	// globals are, where count is the 64-bit word at countAt, read at each
+	// collection: a range grows by its count alone, and only what it uses is
+	// scanned. For a program's own tables of references that its compiled code
+	// addresses directly (a JIT's constants and inline caches). A word that is
+	// not a reference into the heap is left as it is. No write barrier: the
+	// whole range is scanned by every collection. Called before any thread
+	// starts; at most 8 ranges.
+	@:hxmc.unsafe public static function addRootRange(base:Ptr, countAt:Ptr) {
+		if (nranges == MAX_RANGES) die("too many root ranges (Gc.addRootRange)\n");
+		if (ranges.isNull()) ranges = LibC.malloc(16 * MAX_RANGES);
+		Mem.setPtr(ranges, 16 * nranges, base);
+		Mem.setPtr(ranges, 16 * nranges + 8, countAt);
+		nranges++;
+	}
 	static var nglobals:Int;
 	// the table's room: a Mir host (a compiler that loads code, Mem.mirHost)
 	// has spare slots for the globals of what it loads (macro.Loader), taken
@@ -298,6 +331,7 @@ class Gc {
 		lockLeaf(weakLock);
 		var p = i > 0 && i < nweak && Mem.getI32(weakSlots, 8 * i) & 1 == 0 ? Mem.getPtr(weakSlots, 8 * i) : Ptr.nil();
 		unlockLeaf(weakLock);
+		shade(p);
 		return Mem.obj(p);
 	}
 
@@ -318,13 +352,26 @@ class Gc {
 		unlockLeaf(weakLock);
 	}
 
+	// (the sweeps after a collection of the nursery, and of [lo, hi) for a
+	// major one: whether o was in what was collected, whether it survived,
+	// and where it is now; low-latency's major collection marks: the old
+	// space was collected, what is marked survived where it is)
+	@:hxmc.unsafe(gc) static inline function collectedIn(o:Ptr, lo:Ptr, hi:Ptr):Bool
+		return low() && markSweep ? inOld(o) : inYoung(o) || (lo.ult(o) && !hi.ult(o));
+
+	@:hxmc.unsafe(gc) static inline function survived(o:Ptr):Bool
+		return low() && markSweep ? Mark.isMarked(o) : isFwd(hdrW0(o));
+
+	@:hxmc.unsafe(gc) static inline function survivor(o:Ptr):Ptr
+		return low() && markSweep ? o : fwdAddr(o);
+
 	// after a collection of the nursery (and of [lo, hi) for a major one): the
 	// slots' objects moved, or dead and the slots null
 	@:hxmc.unsafe static function sweepWeak(lo:Ptr, hi:Ptr) {
 		for (i in 1...nweak) {
 			var o = Mem.getPtr(weakSlots, 8 * i);
-			if (o.isNull() || Mem.getI32(weakSlots, 8 * i) & 1 != 0 || !(inYoung(o) || (lo.ult(o) && !hi.ult(o)))) continue;
-			Mem.setPtr(weakSlots, 8 * i, isFwd(hdrW0(o)) ? fwdAddr(o) : Ptr.nil());
+			if (o.isNull() || Mem.getI32(weakSlots, 8 * i) & 1 != 0 || !collectedIn(o, lo, hi)) continue;
+			Mem.setPtr(weakSlots, 8 * i, survived(o) ? survivor(o) : Ptr.nil());
 		}
 	}
 
@@ -505,7 +552,7 @@ class Gc {
 		return fromStart.ult(p) && !fromEnd.ult(p);
 
 	@:hxmc.unsafe(gc) static inline function inOld(p:Ptr):Bool
-		return oldStart.ult(p) && !oldPtr.ult(p);
+		return oldStart.ult(p) && !(low() ? Mark.top : oldPtr).ult(p);
 
 	// where the nursery's allocations end: 8 bytes short of youngEnd where an
 	// object may have no slots (its address its end: inYoung)
@@ -580,7 +627,7 @@ class Gc {
 	// a root forwarded, then everything reachable from it that is still to
 	// copy (depth-first), or forwarded alone (the breadth-first scan)
 	@:hxmc.unsafe static function fwdAs(p:Ptr, root:Bool):Ptr
-		return root ? fwdRoot(p) : fwd(p);
+		return low() && markRoots ? Mark.root(p) : root ? fwdRoot(p) : fwd(p);
 
 	// (few values live across the copies' calls: they stay in registers; one
 	// loop per forwarding)
@@ -776,6 +823,13 @@ class Gc {
 					} while (false);
 				} else {
 					var j = 0;
+					while (j < words - 3) { // (4 words a round)
+						Mem.setI64At(dst, 0, j, Mem.getI64At(v, -8, j));
+						Mem.setI64At(dst, 8, j, Mem.getI64At(v, 0, j));
+						Mem.setI64At(dst, 16, j, Mem.getI64At(v, 8, j));
+						Mem.setI64At(dst, 24, j, Mem.getI64At(v, 16, j));
+						j += 4;
+					}
 					while (j < words) {
 						Mem.setI64At(dst, 0, j, Mem.getI64At(v, -8, j));
 						j++;
@@ -970,7 +1024,7 @@ class Gc {
 		} else
 			while (s.ult(top)) {
 				var v = Mem.getPtr(s, 0);
-				if (!v.isNull()) Mem.setPtr(s, 0, fwd(v));
+				if (!v.isNull()) Mem.setPtr(s, 0, fwdAs(v, false));
 				s = s.add(8);
 			}
 	}
@@ -985,6 +1039,7 @@ class Gc {
 		while (!t.isNull()) {
 			if (!t.value.job.isNull()) t.value.job = fwdAs(t.value.job, root);
 			if (!t.value.tls.isNull()) t.value.tls = fwdAs(t.value.tls, root);
+			if (!t.value.thrown.isNull()) t.value.thrown = fwdAs(t.value.thrown, root);
 			if (t != me && t.value.started != 0) {
 				scanStack(t.value.base, t.value.sp, root);
 				if (!t.value.exn.isNull()) t.value.exn = fwdAs(t.value.exn, root);
@@ -994,6 +1049,13 @@ class Gc {
 		for (i in 0...nglobals) {
 			var v = Mem.getPtr(globals, 8 * i);
 			if (!v.isNull()) Mem.setPtr(globals, 8 * i, fwdAs(v, root));
+		}
+		for (r in 0...nranges) {
+			var base = Mem.getPtr(ranges, 16 * r), n = Mem.getI64(Mem.getPtr(ranges, 16 * r + 8), 0).toInt();
+			for (i in 0...n) {
+				var v = Mem.getPtr(base, 8 * i);
+				if (!v.isNull()) Mem.setPtr(base, 8 * i, fwdAs(v, root));
+			}
 		}
 		if (!me.value.exn.isNull()) me.value.exn = fwdAs(me.value.exn, root);
 		for (i in 0...nfinals)
@@ -1046,12 +1108,28 @@ class Gc {
 		while (!t.isNull()) {
 			if (t.value.started != 0) {
 				t.value.remLen = 0;
+				if (t.value.remCap > 16384) {
+					t.value.rem = LibC.realloc(t.value.rem, 4096 * 8);
+					t.value.remCap = 4096;
+				}
 				forgetObjs(t);
+				if (t.value.robjsCap > 1024) {
+					t.value.robjs = LibC.realloc(t.value.robjs, 256 * 8);
+					t.value.robjsCap = 256;
+				}
 			}
 			t = t.value.next;
 		}
 		Threads.deadMut.value.remLen = 0;
+		if (Threads.deadMut.value.remCap > 16384) {
+			Threads.deadMut.value.rem = LibC.realloc(Threads.deadMut.value.rem, 4096 * 8);
+			Threads.deadMut.value.remCap = 4096;
+		}
 		forgetObjs(Threads.deadMut);
+		if (Threads.deadMut.value.robjsCap > 1024) {
+			Threads.deadMut.value.robjs = LibC.realloc(Threads.deadMut.value.robjs, 256 * 8);
+			Threads.deadMut.value.robjsCap = 256;
+		}
 	}
 
 	// ---- native handles: (object, resource, free function, aux) entries
@@ -1106,8 +1184,8 @@ class Gc {
 		for (i in 0...nnatives) {
 			var e = natives.add(NATIVE_BYTES * i);
 			var o = Mem.getPtr(e, 0);
-			if (inYoung(o) || (lo.ult(o) && !hi.ult(o))) {
-				if (!isFwd(hdrW0(o))) {
+			if (collectedIn(o, lo, hi)) {
+				if (!survived(o)) {
 					if (ndead == deadCap) {
 						deadCap = deadCap == 0 ? 64 : deadCap * 2;
 						deadNatives = LibC.realloc(deadNatives, (deadCap : I64) * NATIVE_BYTES);
@@ -1116,7 +1194,7 @@ class Gc {
 					ndead++;
 					continue;
 				}
-				o = fwdAddr(o);
+				o = survivor(o);
 			}
 			var d = natives.add(NATIVE_BYTES * live);
 			if (d != e) LibC.memcpy(d, e, NATIVE_BYTES);
@@ -1161,7 +1239,10 @@ class Gc {
 		var par = parReady(youngUsed);
 		// (in parallel, the PLABs' rest: a 32nd of what they hold at most, and a PLAB per thread)
 		var room = par ? youngUsed + youngUsed / 32 + (parThreads : I64) * PLAB_BYTES : youngUsed;
-		if (oldEnd.diff(oldPtr) < room + 64 || (Foreign.budget > 0 && Foreign.promoted >= Foreign.budget)) {
+		if (low())
+			// (parAlloc has no bound: a 16th more than the PLABs' worst waste, a 31st)
+			Mark.ensureSpan(room + room / 16 + 64);
+		else if (oldEnd.diff(oldPtr) < room + 64 || (Foreign.budget > 0 && Foreign.promoted >= Foreign.budget)) {
 			majorAndTime(0);
 			return;
 		}
@@ -1208,10 +1289,11 @@ class Gc {
 
 	// ---- parallel collections (RT_GC_THREADS: the threads that copy,
 	// the collecting one included; by default as many as the processors, at
-	// most PAR_MAX; 1: none). Linux x86-64, with threads, and a nursery that
-	// held at least PAR_MIN_YOUNG. The collecting thread forwards the roots
-	// alone, without scanning what they reach (copied, they are [scan, oldPtr)
-	// after it); then every copying thread scans, depth-first on its own stack
+	// most PAR_MAX; 1: none). Linux and macOS (parSystem), with threads, and
+	// a nursery that held at least PAR_MIN_YOUNG. The collecting thread
+	// forwards the roots alone, without scanning what they reach (copied,
+	// they are [scan, oldPtr) after it); then every copying thread scans,
+	// depth-first on its own stack
 	// as drainMinor does: the roots' copies, ROOT_BATCH at a time, then what
 	// it copies itself, into its own chunk of the old space (a PLAB of
 	// PLAB_BYTES, taken from its end with an atomic addition; an object of
@@ -1223,6 +1305,18 @@ class Gc {
 	// another one is idle; the copying is over when all of them are idle with
 	// nothing left to take. What a PLAB has left is filled with a raw object
 	// (the old space stays parsable).
+	//
+	// On arm64, whose memory model is weak, the races are ordered by the
+	// atomics alone, all sequentially consistent (Atomic: ldar, stlr,
+	// ldaxr/stlxr): the winner writes the copy and the forwarding address
+	// before its store of T_FWD (a release), and a thread that reads T_FWD (an
+	// acquire) sees them; no thread reads the copy but the one that scans it.
+	// Work moves between threads under parLock (the pool, the roots' copies,
+	// the remembered sets), the helpers' writes reach the collecting thread
+	// through it (parDone), and what the idle threads read without it
+	// (parIdle, parPoolLen, parEnd) is written atomically. A slot is written
+	// by the one thread that scans its object; a remembered slot listed twice
+	// may be forwarded by two, which write the same copy.
 	//
 	// Major collections copy the same way (parMajorCopy, parSlot's maj):
 	// the nursery's and the from-space's objects, into the other region,
@@ -1297,6 +1391,12 @@ class Gc {
 	@:hxmc.threadLocal static var pPlab:Ptr;
 	@:hxmc.threadLocal static var pPlabEnd:Ptr;
 
+	// where the copying may run in parallel: Linux and macOS, x86-64 and
+	// arm64 (not Android on arm64, nor iOS: not run there). Windows has no
+	// processor count (Os.cpus), wasm32 its own collector
+	static inline function parSystem():Bool
+		return Platform.os() == Platform.LINUX && Platform.target() != 10 || Platform.os() == Platform.MACOS && Platform.apple() == 0;
+
 	// whether this minor collection copies in parallel (the helpers started
 	// with the first one that does)
 	@:hxmc.unsafe static function parReady(youngUsed:I64):Bool {
@@ -1309,7 +1409,7 @@ class Gc {
 				n = Os.cpus();
 				if (n > PAR_MAX) n = PAR_MAX;
 			}
-			parThreads = n < 1 || Platform.os() != 0 || Platform.arm() ? 1 : n;
+			parThreads = n < 1 || !parSystem() ? 1 : n;
 		}
 		if (parThreads < 2 || Threads.mt == 0 || gcBfs || youngUsed < (PAR_MIN_YOUNG : I64)) return false;
 		if (parHelpers == 0) {
@@ -1451,7 +1551,7 @@ class Gc {
 				var k = (parPoolLen + 1) >> 1;
 				if (k > 256) k = 256;
 				parReserve(k);
-				parPoolLen -= k;
+				Atomic.store32(Mem.sym("hxmc_par_pool_len"), parPoolLen - k);
 				LibC.memcpy(pStack, parPool.add(parPoolLen << 4), (k : I64) * 16);
 				pTop = k;
 				Os.unlock(parLock);
@@ -1521,7 +1621,7 @@ class Gc {
 				Os.unlock(parLock);
 				return false;
 			}
-			parIdle++;
+			Atomic.store32(Mem.sym("hxmc_par_idle"), parIdle + 1);
 			if (parIdle == parN) {
 				Atomic.store32(Mem.sym("hxmc_par_end"), 1);
 				Os.unlock(parLock);
@@ -1530,7 +1630,7 @@ class Gc {
 			Os.unlock(parLock);
 			while (Atomic.load32(Mem.sym("hxmc_par_pool_len")) == 0 && Atomic.load32(Mem.sym("hxmc_par_end")) == 0) {}
 			Os.lock(parLock);
-			parIdle--;
+			Atomic.store32(Mem.sym("hxmc_par_idle"), parIdle - 1);
 		}
 		return false;
 	}
@@ -1823,6 +1923,13 @@ class Gc {
 					} while (false);
 				} else {
 					var j = 0;
+					while (j < words - 3) { // (4 words a round)
+						Mem.setI64At(dst, 0, j, Mem.getI64At(v, -8, j));
+						Mem.setI64At(dst, 8, j, Mem.getI64At(v, 0, j));
+						Mem.setI64At(dst, 16, j, Mem.getI64At(v, 8, j));
+						Mem.setI64At(dst, 24, j, Mem.getI64At(v, 16, j));
+						j += 4;
+					}
 					while (j < words) {
 						Mem.setI64At(dst, 0, j, Mem.getI64At(v, -8, j));
 						j++;
@@ -1844,9 +1951,19 @@ class Gc {
 		return t;
 	}
 
+	// finaliser i's entry queued (its value found unreachable)
+	@:hxmc.unsafe static function queueFinal(i:Int) {
+		if (finalQlen == finalQcap) {
+			finalQcap = finalQcap == 0 ? 64 : finalQcap * 2;
+			finalQueue = LibC.realloc(finalQueue, (finalQcap : I64) * 16);
+		}
+		LibC.memcpy(finalQueue.add(16 * finalQlen), finals.add(16 * i), 16);
+		finalQlen++;
+	}
+
 	@:hxmc.unsafe static function majorAndTime(need:I64) {
 		var t0 = stats ? Os.now() : 0.0;
-		majorCollect(need);
+		if (low()) Mark.major(need, false) else majorCollect(need);
 		if (stats) majorSecs += Os.now() - t0;
 	}
 
@@ -1856,8 +1973,10 @@ class Gc {
 		Foreign.atMajor = Foreign.promoted;
 		Foreign.promoted = 0;
 		#if hxmc.gc_prefault
+		var fromPf = pfDoneTo;
 		if (pfState > 0) prefaultCancel();
 		#end
+		var s0 = stats ? Os.now() : 0.0;
 		fromStart = oldStart;
 		fromEnd = oldPtr;
 		// (the to-space is the other region, reserved whole, so the copy
@@ -1913,6 +2032,7 @@ class Gc {
 			clearAllRemembered();
 			if (gcBfs) scanFrom(scan);
 		}
+		var s1 = stats ? Os.now() : 0.0;
 		if (nfinals > 0) {
 			// values not copied yet are unreachable: queue their calls (newest
 			// first), then copy them and what they reach
@@ -1921,12 +2041,7 @@ class Gc {
 			while (i-- > 0) {
 				var v = Mem.getPtr(finals, 16 * i + 8);
 				if ((inYoung(v) || inFrom(v)) && !isFwd(hdrW0(v))) {
-					if (finalQlen == finalQcap) {
-						finalQcap = finalQcap == 0 ? 64 : finalQcap * 2;
-						finalQueue = LibC.realloc(finalQueue, (finalQcap : I64) * 16);
-					}
-					LibC.memcpy(finalQueue.add(16 * finalQlen), finals.add(16 * i), 16);
-					finalQlen++;
+					queueFinal(i);
 					Mem.setPtr(finals, 16 * i, Ptr.nil());
 				}
 			}
@@ -1954,7 +2069,11 @@ class Gc {
 		// (with what the last parallel one faulted in past its end there)
 		var relEnd = fromEnd;
 		if (!fromPop.ult(fromStart) && fromPop.ult(fromStart.addL(regionBytes)) && relEnd.ult(fromPop)) relEnd = fromPop;
+		#if hxmc.gc_prefault
+		if (!fromPf.ult(fromStart) && fromPf.ult(fromStart.addL(regionBytes)) && relEnd.ult(fromPf)) relEnd = fromPf;
+		#end
 		if (releasePages) Os.decommit(fromStart, relEnd.diff(fromStart));
+		var s2 = stats ? Os.now() : 0.0;
 		var from = region(curRegion ^ 1);
 		Os.coreDump(from, (curRegion == 0 ? dumpTop1 : dumpTop0).diff(from), false);
 		if (curRegion == 0) dumpTop1 = from else dumpTop0 = from;
@@ -1981,6 +2100,11 @@ class Gc {
 			r.str(" MB (growth x");
 			r.int(growthMult, 0);
 			r.str(")");
+			if (par) r.str("; copied in parallel in ") else r.str("; copied in ");
+			r.fixed((s1 - s0) * 1000, 1, 0);
+			r.str(" ms, then ");
+			r.fixed((s2 - s1) * 1000, 1, 0);
+			r.str(" ms");
 			if (Foreign.npeers > 0) {
 				r.str("; pairs gone old since the previous ");
 				r.int(Foreign.atMajor, 0);
@@ -2030,7 +2154,10 @@ class Gc {
 	static inline var MULT_MAX = 16;
 
 	@:hxmc.unsafe static function majorLimit(collected:I64, need:I64)
-		oldEnd = oldStart.addL(limitFor(oldPtr.diff(oldStart), collected, need));
+		majorLimitLive(oldPtr.diff(oldStart), collected, need);
+
+	@:hxmc.unsafe static function majorLimitLive(live:I64, collected:I64, need:I64)
+		oldEnd = oldStart.addL(limitFor(live, collected, need));
 
 	// (the policy: of what is live, a kernel over the policy's statics)
 	@:hxmc.kernel static function limitFor(live:I64, collected:I64, need:I64):I64 {
@@ -2048,7 +2175,7 @@ class Gc {
 			limit += room < most ? room : most;
 		}
 		prevLive = live;
-		if (limit < ((64 << 20) : I64)) limit = 64 << 20;
+		if (limit < limitFloor) limit = limitFloor;
 		if (ramBytes > 0 && limit > ramBytes / 2) limit = ramBytes / 2;
 		// (room for what is live and the allocation it collected for, whatever
 		// the growth: RT_OLD_GROWTH below 100 left a large object no room, and
@@ -2172,9 +2299,7 @@ class Gc {
 
 	// (the nursery is empty: between collections)
 	@:hxmc.unsafe static function resizeNursery(size:I64) {
-		// (macOS: MADV_DONTNEED may leave the pages as they were, so they stay
-		// dirty: the nursery grows again into them)
-		if (size < minorSize && Os.decommit(youngStart.addL(size), minorSize - size) && Platform.os() != 1) {
+		if (size < minorSize && Os.decommit(youngStart.addL(size), minorSize - size)) {
 			// zeros again above (pages are released whole: the partial page below
 			// the next 64 KB boundary stays dirty)
 			var z = youngStart.addL((size + 0xFFFF) - ((size + 0xFFFF) & 0xFFFF));
@@ -2365,17 +2490,54 @@ class Gc {
 		#if hxmc.census
 		if (census != 0) Census.countYoung(youngStart, youngNext);
 		#end
-		if (full) majorAndTime(need) else {
+		if (full) {
+			majorAndTime(need);
+			// explicit NativeGc.collect(true) (need == 0): the nursery is now
+			// empty, so shrink it back to MINOR_MIN and release its dirty pages
+			// back to the OS (leaving hot allocations unaffected during bursts)
+			if (need == (0 : I64)) {
+				if (!minorFixed && minorSize > (MINOR_MIN : I64)) {
+					minorSize = MINOR_MIN;
+					promotionSize = MINOR_MIN;
+					mutators = 1;
+					lowFor = 0;
+					fewerFor = 0;
+					fewerMax = 0;
+					youngEnd = youngStart.addL(minorSize);
+					if (!Os.has("RT_TLAB_KB")) tlabSize = minorSize / 16 < (TLAB_MAX : I64) ? minorSize / 16 : TLAB_MAX;
+					if (youngEnd.ult(youngDump)) {
+						Os.coreDump(youngEnd, youngDump.diff(youngEnd), false);
+						youngDump = youngEnd;
+					}
+				}
+				if (releasePages && !poison && youngStart.ult(youngDirty)) {
+					if (Os.decommit(youngStart, youngDirty.diff(youngStart))) youngDirty = youngStart;
+				}
+				// (and what a parallel copy faulted in past what survived, which
+				// majorCollect keeps up to the limit for the next promotions)
+				if (releasePages && oldPtr.ult(popEnd)) {
+					var x = oldPtr.toI64() + ((2 << 20) - 1);
+					var e = Ptr.ofI64(x - (x & ((2 << 20) - 1)));
+					if (e.ult(popEnd) && Os.decommit(e, popEnd.diff(e))) popEnd = e;
+				}
+			}
+		} else {
 			var before = oldPtr;
 			var used = youngNext.diff(youngStart);
 			minor();
 			if (majors == m0) {
+				var promoted = low() ? Mark.promoted() : oldPtr.diff(before);
 				youngBytes += used;
-				promotedBytes += oldPtr.diff(before);
-				if (!minorFixed) adaptNursery(oldPtr.diff(before), used, allocating);
+				promotedBytes += promoted;
+				if (!minorFixed) adaptNursery(promoted, used, allocating);
 				#if hxmc.gc_prefault
-				if (pfState >= 0) prefaultAhead(oldPtr.diff(before));
+				if (pfState >= 0) prefaultAhead(promoted);
 				#end
+				if (low()) {
+					var t0 = stats ? Os.now() : 0.0;
+					Mark.afterMinor();
+					if (stats) majorSecs += Os.now() - t0;
+				}
 			}
 		}
 		allocating = 0;
@@ -2537,6 +2699,12 @@ class Gc {
 		if ((bytes : I64) > (minorSize >> 2) && !(Atomic.load32(Mem.sym("rt_nthreads")) == 1 && youngRoom(bytes, raw))) {
 			Atomic.add64(Mem.sym("hxmc_gc_large_bytes"), bytes);
 			Threads.self.value.allocated += bytes;
+			if (low()) {
+				p = Mark.allocLarge(bytes);
+				Mem.setI64(p, 0, header);
+				if (!raw) LibC.memset(p.add(8), 0, bytes - 8);
+				return p.add(8);
+			}
 			var cell = Mem.sym("hxmc_old_ptr");
 			p = Ptr.ofI64(Atomic.load64(cell));
 			while (true) {
@@ -2553,8 +2721,12 @@ class Gc {
 				p = seen;
 			}
 		} else {
-			while (!youngRoom(bytes, raw))
+			while (!youngRoom(bytes, raw)) {
 				collectFor(false, 0); // (room already: another thread collected meanwhile)
+				// (the collection may have shrunk the nursery, below the object
+				// even: no other would make room, and the loop would never end)
+				if ((bytes : I64) > (minorSize >> 2)) return allocNow(header, bytes, raw);
+			}
 			p = yptr;
 			yptr = p.add(bytes);
 			Mem.setI64(p, 0, header);
@@ -2582,9 +2754,21 @@ class Gc {
 		var m = Threads.self;
 		var n = m.value.remLen;
 		if (n == m.value.remCap) {
-			m.value.remCap = n == 0 ? 4096 : n * 2;
-			m.value.rem = LibC.realloc(m.value.rem, (m.value.remCap : I64) * 8);
+			rememberGrown(slot);
+			return;
 		}
+		Mem.setPtr(m.value.rem, 8 * n, slot);
+		m.value.remLen = n + 1;
+	}
+
+	// remember with the buffer full: grown, then the slot, out of line (the
+	// write barrier's common way, hxmc_barrier_slow, then keeps nothing
+	// across a call: no callee-saved register saved and restored each time)
+	@:hxmc.unsafe static function rememberGrown(slot:Ptr) {
+		var m = Threads.self;
+		var n = m.value.remLen;
+		m.value.remCap = n == 0 ? 4096 : n * 2;
+		m.value.rem = LibC.realloc(m.value.rem, (m.value.remCap : I64) * 8);
 		Mem.setPtr(m.value.rem, 8 * n, slot);
 		m.value.remLen = n + 1;
 	}
@@ -2594,7 +2778,10 @@ class Gc {
 	// entries for one object
 	@:hxmc.unsafe static function rememberObj(obj:Ptr) {
 		var m = Threads.self;
-		var h = (obj.toI64() >> 4).toInt() & 255;
+		// (the page's bits too: the low-latency collector gives a large object
+		// pages of its own, so large objects share their low bits)
+		var x = obj.toI64();
+		var h = ((x >> 4) ^ (x >> 15)).toInt() & 255;
 		if (Mem.getPtr(m.value.recent, 8 * h) == obj) return;
 		Mem.setPtr(m.value.recent, 8 * h, obj);
 		if (m.value.robjsLen == m.value.robjsCap) {
@@ -2611,6 +2798,7 @@ class Gc {
 	@:hxmc.unsafe static function storeCompact(o:Dynamic, h:Int, v:Dynamic) {
 		var p = Mem.addr(o), x = Mem.addr(v);
 		var prev = getC(p, h);
+		GcCore.shade(prev);
 		setC(p, h, x);
 		if (inYoung(x) && !inYoung(p) && !inYoung(prev)) remember(p.add(4 * h + 1));
 	}
@@ -2625,6 +2813,7 @@ class Gc {
 	@:hxmc.host("rt_barrier_range") @:hxmc.unsafe static function barrierRange(obj:Dynamic, from:Ptr, n:Int):Void {
 		var o = Mem.addr(obj);
 		if (inYoung(o)) return;
+		if (low() && marking != 0 && o == Mark.part) Mark.moved(from, n);
 		if (n > 16) {
 			rememberObj(o);
 			return;
@@ -2655,6 +2844,44 @@ class Gc {
 	@:hxmc.collects public static function collect(full:Bool):Void {
 		collectFor(full, 0);
 		if (Foreign.ndeferred != 0) Foreign.runDeferred();
+	}
+
+	// -D hxmc.gc=low-latency: up to budgetUs microseconds of the major
+	// collection's marking, with the world stopped (a program's idle time
+	// between frames, as OCaml's Gc.major_slice); one is started first (with
+	// a minor collection) if none is on and the old space holds half again
+	// what the last one left live, or half its limit. 1 while a major
+	// collection is on, 0 when none is (the copying collector: always 0)
+	@:hxmc.collects public static function majorSlice(budgetUs:Int):Int {
+		// (no budget: no slice, rather than the whole cycle in one pause)
+		if (!low() || budgetUs <= 0) return low() && Mark.cycle ? 1 : 0;
+		if (!Mark.cycle) {
+			if (!Mark.idleStart()) return 0;
+			Mark.startNow = true;
+			collectFor(false, 0);
+			Mark.startNow = false;
+			if (!Mark.cycle) return 0;
+		}
+		return sliceNow(budgetUs) ? 1 : 0;
+	}
+
+	@:hxmc.unsafe static function sliceNow(budgetUs:Int):Bool {
+		var s0 = Os.now();
+		if (Foreign.preStop && Foreign.npeers > 0) Foreign.beforeStop();
+		if (!Threads.worldStop()) return Mark.cycle;
+		var p0 = Os.now();
+		var m0 = majors;
+		var on = Mark.timedSlice(budgetUs / 1e6);
+		var end = Os.now();
+		var pause = end - s0;
+		record(s0, p0, end, majors != m0);
+		lastPause = pause;
+		totalPause += pause;
+		if (pause > maxPause) maxPause = pause;
+		if (stats) majorSecs += end - p0;
+		Threads.worldResume();
+		if (Foreign.nwakes > 0) Foreign.wakeQueued();
+		return on;
 	}
 
 	// the queued finalisers (an exception escapes, as from OCaml's Gc.full_major)
@@ -2814,6 +3041,7 @@ class Gc {
 		oldPtr = region0;
 		oldEnd = oldStart.addL((Os.envInt("RT_OLD_MB", 256) : I64) << 20); // fewer major collections early on
 		growth = Os.envInt("RT_OLD_GROWTH", 300);
+		limitFloor = (Os.envInt("RT_OLD_FLOOR_MB", 64) : I64) << 20;
 		growthMult = 1;
 		prevLive = 0;
 		survival = 1024;
@@ -2822,6 +3050,12 @@ class Gc {
 		dumpTop0 = region0;
 		dumpTop1 = region1;
 		dumpOld(oldEnd);
+		if (low()) {
+			Mark.init();
+			#if hxmc.gc_prefault
+			pfState = -1; // (the old space's pages are taken as spans, not in order)
+			#end
+		}
 		// the shadow stack: reserved, committed as touched, with a guard page
 		// above it: as deep as the main C stack (rt_run_main)
 		var sbytes:I64 = (1 : I64) << 30, page = Os.pageSize();
@@ -2935,7 +3169,7 @@ class Gc {
 			r.str(" MB, peak ");
 			r.int(Mem.getI64(rss, 8) >> 10, 0);
 			r.str(" MB; old ");
-			r.int(oldPtr.diff(oldStart) >> 20, 0);
+			r.int((low() ? Mark.pageBytes() : oldPtr.diff(oldStart)) >> 20, 0);
 			r.str(" MB used of ");
 			r.int(oldEnd.diff(oldStart) >> 20, 0);
 			r.str(" MB limit\n");
@@ -2963,7 +3197,7 @@ class Gc {
 			r.str(" major (");
 			r.fixed(majorSecs, 2, 0);
 			r.str("s), old ");
-			r.int(oldPtr.diff(oldStart) >> 20, 0);
+			r.int((low() ? Mark.pageBytes() : oldPtr.diff(oldStart)) >> 20, 0);
 			r.str(" MB used; promoted ");
 			r.int(promotedBytes >> 20, 0);
 			r.str(" of ");
@@ -3014,9 +3248,11 @@ class Gc {
 
 	@:hxmc.unsafe static function censusNow(when:Ptr) {
 		var me = Threads.self;
-		Census.run(oldStart, oldPtr, when, minorSize, oldEnd.diff(oldStart), (me.value.remCap + me.value.robjsCap : I64) * 8,
+		// (low latency: the old space up to its pages' high water, Census.from)
+		var end = low() ? Mark.top : oldPtr;
+		Census.run(oldStart, end, when, minorSize, oldEnd.diff(oldStart), (me.value.remCap + me.value.robjsCap : I64) * 8,
 			(gcCap : I64) * 16, sp.diff(me.value.base), minors, majors, nglobals);
-		Census.why(oldStart, oldPtr, globals, nglobals);
+		Census.why(oldStart, end, globals, nglobals);
 	}
 	#end
 
@@ -3090,7 +3326,8 @@ class Gc {
 	// what the old space holds (large objects included) and the nursery up to
 	// what the threads took of it (hxmc.GcStats.liveBytes)
 	@:hxmc.unsafe public static function liveBytes():Float {
-		var b:Float = cast(Ptr.ofI64(Atomic.load64(Mem.sym("hxmc_old_ptr"))).diff(oldStart) + Ptr.ofI64(Atomic.load64(Mem.sym("hxmc_young_next"))).diff(youngStart));
+		var old = low() ? Mark.used : Ptr.ofI64(Atomic.load64(Mem.sym("hxmc_old_ptr"))).diff(oldStart);
+		var b:Float = cast(old + Ptr.ofI64(Atomic.load64(Mem.sym("hxmc_young_next"))).diff(youngStart));
 		return b;
 	}
 

@@ -4,12 +4,14 @@ import hxmc.ir.Ir;
 
 // The functions the program can run, from what the lowering made (Lower
 // lowers every method of every class it sees: Haxe's default DCE keeps the
-// fields of user classes, and the method tables reach them all): a rapid
-// type analysis over the IR (docs/hxmc.md, "Reachability"). The roots: main,
-// the exported functions, @:keep methods (Program.roots) and the static
-// initializers that set no static. A function is live when live code calls
-// it directly or makes a closure of it; a static initializer when live code
-// uses a static it sets; a method also when it can be called on an
+// fields of user classes, and the method tables reach them all): a rapid type
+// analysis over the IR (docs/hxmc.md, "Reachability"). The roots: main, the
+// functions C finds by their symbol (@:hxmc.export, the Objective-C, COM and
+// JNI entries), @:keep methods (Program.roots) and the static initializers
+// that set no static. A function is live when live code calls it directly or
+// makes a closure of it, a @:hxmc.callback's entry when live code takes its
+// address (Mem.sym of its symbol: Callback.addr); a static initializer when
+// live code uses a static it sets; a method also when it can be called on an
 // instance: its class or a subclass is instantiated by live code and either
 // live code dispatches on its selector (virtual and interface calls) or its
 // name can reach a lookup that finds methods (structural and Dynamic access,
@@ -33,9 +35,10 @@ import hxmc.ir.Ir;
 // name only what the tables have, so a dropped method is not among them). A
 // name computed any other way can be any name: every method of the
 // instantiated classes stays then. Type.createEmptyInstance instantiates the
-// classes whose class value live code has, and those it can name when it can
-// also resolve a class by its name (Type.resolveClass; the others it does not
-// find: ClassInfo.unnamed).
+// classes whose class value live code has (a type test's class is none: the
+// test reads its type index), and those it can name when it can also resolve
+// a class by its name (Type.resolveClass; the others it does not find:
+// ClassInfo.unnamed).
 //
 // Type.createInstance, live, instantiates the classes whose value live code
 // can have (named in live code, those it can name when it can resolve one by
@@ -80,6 +83,7 @@ class Reach {
 	// named), and what makes them so
 	var named = new Map<ClassInfo, Bool>();
 	var byName = new Map<String, ClassInfo>();
+	var callbacks = new Map<String, FuncInfo>(); // the callbacks' entries by symbol
 	var tySeen = new Map<SigInfo, Bool>();
 	var enumSeen = new Map<EnumInfo, Bool>();
 	// HXMC_REACH_WHY=<function name>: why it is live (what reached it, and so on back to a root;
@@ -111,6 +115,9 @@ class Reach {
 	static inline var DYN_SET_PROPERTY = "hxmc_rt_Dyn_setProperty";
 	static inline var STR_CONCAT = "hxmc_rt_Str_concat";
 	static inline var STR_OR_NULL = "hxmc_rt_Str_orNull";
+	// the runtime's type tests (Dyn.isOf: hx_is, a receiver's default's test
+	// too, FnLower.receiverDefault; Std.isOfType, Std.downcast)
+	static var TYPE_TESTS = ["hxmc_rt_Dyn_isOf", "hxmc_rt_Dyn_isOfType", "hxmc_rt_Dyn_downcast"];
 	// the functions returning names from the tables: those of the fields,
 	// methods or statics of a type or object, of an enum's constructors
 	static var TABLE_ARRAYS = [
@@ -145,7 +152,7 @@ class Reach {
 		for (f in p.roots)
 			mark(f);
 		for (f in p.funcs)
-			if (f.cSymbol != null) mark(f);
+			if (f.callback) callbacks.set(f.cSymbol, f) else if (f.cSymbol != null) mark(f);
 		for (c in p.classes)
 			for (name => m in c.methods)
 				if (!live.exists(m)) pending.push({name: name, m: m});
@@ -236,6 +243,7 @@ class Reach {
 				c.unnamed = c != p.classes[0] && !named.exists(c);
 		if (stats)
 			Sys.println('hxmc: reach: ${p.funcs.length} live functions'
+				+ ', ${[for (f in callbacks) if (live.exists(f)) f].length} of ${Lambda.count(callbacks)} callbacks'
 				+ (anyName != null ? ', every method name (a name computed in $anyName)' : ', ${Lambda.count(names)} method names')
 				+ (resolveType ? ', ${Lambda.count(named)} of ${p.classes.length} classes found by name' : ''));
 	}
@@ -620,6 +628,16 @@ class Reach {
 		}
 		function ex(e:Ex) {
 			switch e {
+				// (a type test's class: its type index read, no value of it, so
+				// Type.createEmptyInstance makes none; named, as -dce full keeps it)
+				case ECall(g, args) if (TYPE_TESTS.indexOf(g.name) >= 0 && args.length == 2 && args[1].match(EType(TRClass(_)))):
+					mark(g);
+					ex(args[0]);
+					switch args[1] {
+						case EType(TRClass(c)): name(c);
+						case _:
+					}
+					return;
 				case ECall(g, args):
 					// (live once the program reads stacks: flushStacks)
 					if (g.withStacks && !stacksOn) {
@@ -644,6 +662,8 @@ class Reach {
 					if (hint != null) shapes.set(hint, true);
 				case ENewAnon(s, _):
 					shapes.set(s, true);
+				case ECallHost("hxmc_unsafe_Mem_sym", [EStr(s)], _):
+					mark(callbacks.get(s));
 				case ECallHost("hx_dyn_get" | "hx_dyn_call_field", args, _):
 					nameArg(f, args[1], true);
 				case ECallHost("hx_dyn_set", args, _):

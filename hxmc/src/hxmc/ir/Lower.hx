@@ -60,9 +60,11 @@ class Lower {
 			case NotCoro(t): t;
 		}
 
-	public static function program(main:TClass, types:Array<core.TType.ModuleType>, basic:core.TType.BasicTypes, ?l:Lower):Program {
-		Lower.basic = basic;
+	public static function program(main:TClass, com:context.Common.CommonContext, ?l:Lower):Program {
+		Lower.basic = com.basic;
+		var types = com.types;
 		if (l == null) l = new Lower();
+		var initOrder = l.initOrder = new InitOrder(l.prog);
 		var mainField = main.clStatics.get("main");
 		l.prog.main = l.staticFunc(main, mainField);
 		// (haxe.EntryPoint.run after main, as Finalization.maybeAddEntrypoint adds
@@ -74,6 +76,7 @@ class Lower {
 					l.prog.entryRun = l.staticFunc(c, c.clStatics.get("run"));
 				case _:
 			}
+		spanSupport = null;
 		l.findHosts(types);
 		for (t in types)
 			switch t {
@@ -96,7 +99,21 @@ class Lower {
 			c != null && order.exists(c) ? order.get(c) : types.length;
 		};
 		l.prog.inits.sort((a, b) -> pos(a) - pos(b));
+		initOrder.run(c -> l.classes.get(l.canonClass(c)), l.initOf, com.staticInitDependencies);
+		l.initOrder = null;
 		return l.prog;
+	}
+
+	var initOrder:Null<InitOrder>;
+
+	public function dispatch(sel:Int, sig:SigInfo, args:Vector<Ex>, receiver:Null<TClass>):Ex {
+		var call = ECallDispatch(sel, sig, args);
+		if (initOrder != null && receiver != null) initOrder.setReceiver(call, receiver);
+		return call;
+	}
+
+	public function initializedGlobal(g:Int, init:FuncInfo) {
+		if (initOrder != null) initOrder.initializers.set(g, init);
 	}
 
 	// statements carry their source lines (Stmt.SPos): native builds but with
@@ -136,8 +153,10 @@ class Lower {
 	// with (FnLower.typedCall: an invalid handle), when the program has it
 	public static var spanSupport:Null<TClass> = null;
 
+	// (called again with the types handed over since, by Mir macros: what an
+	// earlier call found stays; spanSupport is reset where a program or a Mir
+	// generation starts)
 	function findHosts(types:Array<core.TType.ModuleType>) {
-		spanSupport = null;
 		for (t in types)
 			switch t {
 				case TClassDecl(c) if (!c.hasClassFlag(CExtern) && !(c.clPath.pack.length > 0 && c.clPath.pack[0] == "hxmc")):
@@ -217,9 +236,15 @@ class Lower {
 	// (Main.generate, from the typed types: a constant of every body, so that
 	// the runtime's code for compressed references folds away without one; the object cache sees it in their IR, Fingerprint)
 	public static var compactTypes = 0;
+	// -D hxmc.gc=low-latency, natively (Main.generate): the old space is marked
+	// incrementally (hxmc.rt.Gc, docs/plans/low-latency-gc.md), so every store
+	// of a reference into an object that may be old shades the value it
+	// overwrites while marking is on (MemLower.markBarrier)
+	public static var gcLow = false;
 	public static var targetArm = -1;
 	public static var targetCode = -1;
 	public static var targetPlatform = -1; // (Mem.platform: Abi.platformCode)
+	public static var targetMin = 0; // (Apple: the deployment target, Options.minos; hxmc.Platform.supports)
 	// Mem.mirHost: 1 when the program loads code for the Mir interpreter (Main)
 	public static var mirHost = 0;
 	// the program's resources (--resource, Context.addResource), haxe.Resource's
@@ -229,6 +254,23 @@ class Lower {
 	// -D hxmc.native-array-outofbounds: what an access of a NativeArray
 	// (haxe.ds.Vector) at an index out of bounds does (FnLower.nativeRead)
 	public static var bounds = BOUNDS_UNCHECKED;
+	// -D hxmc.paths: the dirs whose sources the program's strings name by label (shown)
+	public static var paths:Array<{dir:String, label:String}> = [];
+
+	// a string of the program as it shows its sources: each dir of
+	// -D hxmc.paths (either separator after it) its label, wherever it is in
+	// the string (a macro's literal id, a check's file:line); unchanged
+	// without the define. The typed AST is left as it is: a compilation
+	// server's next build may have other defines
+	public static function shown(s:String):String {
+		if (paths.length == 0 || s == null) return s;
+		for (p in paths) {
+			if (s.indexOf(p.dir) < 0) continue;
+			s = s.split(p.dir + "/").join(p.label + "/").split(p.dir + "\\").join(p.label + "/");
+			if (s == p.dir) s = p.label;
+		}
+		return s;
+	}
 	public static inline var BOUNDS_UNCHECKED = 0; // not tested (unspecified)
 	public static inline var BOUNDS_THROWS = 1; // haxe.exceptions.ArgumentException (rt/NArray.outOfBounds)
 	public static inline var BOUNDS_SILENT = 2; // a read gives the element type's default, a write does nothing
@@ -300,6 +342,12 @@ class Lower {
 	// keeps one branch (its symbols stay out of the other targets' links).
 	// An expression nothing changes in is kept; statement lists are copied
 	// while binding the body's calls and folding target constants.
+	static function basicTest(t:Ex):Bool
+		return switch t {
+			case EType(r): FnLower.basicRange(r) != null;
+			case _: false;
+		}
+
 	function bindHosts(fi:FuncInfo) {
 		function fold(e:Ex):Ex {
 			return switch e {
@@ -405,13 +453,22 @@ class Lower {
 				xs == args ? e : ECall(f, xs);
 			case ECallDispatch(sel, s, args):
 				var xs = exs(args);
-				xs == args ? e : ECallDispatch(sel, s, xs);
+				if (xs == args) e else {
+					var call = ECallDispatch(sel, s, xs);
+					if (initOrder != null) initOrder.copyReceiver(e, call);
+					call;
+				}
 			case ECallClos(s, c, args):
 				var x = ex(c), xs = exs(args);
 				x == c && xs == args ? e : ECallClos(s, x, xs);
 			case ECallAnon(n, s, o, args):
 				var x = ex(o), xs = exs(args);
 				x == o && xs == args ? e : ECallAnon(n, s, x, xs);
+			case ECallHost("hx_is", args, ret) if (args.length == 2 && basicTest(args[1])):
+				// (a basic type's test stays the runtime's name: MirBuild.isBasic
+				// expands it inline, without a call)
+				var xs = exs(args);
+				xs == args ? e : ECallHost("hx_is", xs, ret);
 			case ECallHost(n, args, ret):
 				var xs = exs(args);
 				// (the safe region's markers stay calls by symbol: Facts tells
@@ -1658,6 +1715,7 @@ class Lower {
 			if (fi.cSymbol != null) throw new LowerError('@:hxmc.callback ${cf.cfName} is also @:hxmc.export', where);
 			var w = new FuncInfo(fi.name + "__callback", fi.module);
 			w.cSymbol = sym;
+			w.callback = true;
 			w.display = fi.display;
 			w.pos = fi.pos;
 			w.cAbi = {args: cargs, ret: CInterop.ctype(tf.tfType)};
@@ -1693,27 +1751,42 @@ class Lower {
 			// (WebAssembly: one thread, no safe region)
 			if (fi.cSymbol != null) throw new LowerError('@:hxmc.callback ${cf.cfName} is also @:hxmc.export', where);
 			fi.cSymbol = sym;
+			fi.callback = true;
 			return;
 		}
 		var w = new FuncInfo(fi.name + "__callback", fi.module);
 		w.cSymbol = sym;
+		w.callback = true;
 		w.display = fi.display;
 		w.pos = fi.pos;
 		w.args = [for (a in fi.args) new Local(a.id, a.name, a.ty)];
 		w.ret = fi.ret;
 		var call = ECall(fi, w.args.mapToVector(a -> (ELocal(a) : Ex)));
 		// (the caller's state: a safe region left and entered again, a fast
-		// caller's RUNNING kept: rt_callback_begin)
+		// caller's RUNNING kept: rt_callback_begin. In a @:hxmc.fast(gc) call
+		// the runtime's Haxe functions of its fast path, called directly so
+		// that they are inlined, keep it: the markers by symbol only on the
+		// slow path, Threads.reentryMark)
 		var prev = new Local(w.args.length + 1, "prev", TI32);
 		w.locals.push(prev);
 		var begin = SSet(prev, ECallHost("rt_callback_begin", vector(), TI32));
 		var end = SExpr(ECallHost("rt_callback_end", vector(ELocal(prev)), TVoid));
+		var mark = hostImpl("rt_reentry_mark"), setMark = hostImpl("rt_reentry_set");
+		var first = [];
+		if (mark != null && setMark != null) {
+			// (the thread's mark: 1 in a @:hxmc.fast(gc) call)
+			var marked = new Local(w.args.length + 2, "marked", TI32);
+			w.locals.push(marked);
+			first.push(SSet(marked, ECall(mark, vector())));
+			begin = SIf(EBin(Eq, ELocal(marked), EInt(0)), vector(begin), vector(SExpr(ECall(setMark, vector(EInt(0))))));
+			end = SIf(EBin(Eq, ELocal(marked), EInt(0)), vector(end), vector(SExpr(ECall(setMark, vector(EInt(1))))));
+		}
 		if (fi.ret == TVoid)
-			w.body = vector(begin, SExpr(call), end, SReturn(null));
+			w.body = Vector.fromArrayCopy(first.concat([begin, SExpr(call), end, SReturn(null)]));
 		else {
 			var r = new Local(w.args.length, "r", fi.ret);
 			w.locals.push(r);
-			w.body = vector(begin, SSet(r, call), end, SReturn(ELocal(r)));
+			w.body = Vector.fromArrayCopy(first.concat([begin, SSet(r, call), end, SReturn(ELocal(r))]));
 		}
 		prog.funcs.push(w);
 	}
@@ -1737,6 +1810,7 @@ class Lower {
 		if (p.ret >= 0) throw new LowerError('@:hxmc.callback ${cf.cfName}: a callback returns no span', where);
 		var w = new FuncInfo(fi.name + "__callback", fi.module);
 		w.cSymbol = callbackSym(fi);
+		w.callback = true;
 		w.display = fi.display;
 		w.pos = fi.pos;
 		var cargs:Array<CTy> = [], body:Array<Stmt> = [], id = 0;

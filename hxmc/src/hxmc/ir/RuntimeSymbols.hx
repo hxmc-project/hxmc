@@ -34,7 +34,7 @@ using core.TFunctions;
 // target's linker, C library or DataGen defines is not the runtime's and
 // is not here (rt_types and the program's tables, _setjmp, memcpy and
 // floor, wasm32's linker cells and thread-local globals, rt_throw and the
-// other builtins of LinkWasm, the stubs hxmc_zero, hxmc_frame,
+// other builtins of LinkWasm, the stubs hxmc_zero, hxmc_frame, hxmc_strip,
 // hxmc_call_on_stack and hxmc_tls_base). The names the lowering makes from
 // the std's externs (String_toUpperCase, Math_sin, ...) are not either: a
 // missing implementation fails the build of a program that calls it, by
@@ -69,12 +69,19 @@ class RuntimeSymbols {
 	static function interp():Bool
 		return Lower.interp;
 
+	static function gcLow():Bool
+		return Lower.gcLow;
+
 	// (COM: Windows only, hxmc.rt.ComKind)
 	static function windows():Bool
 		return Lower.targetOs == 2;
 
 	static function notWindows():Bool
 		return Lower.targetOs != 2;
+
+	// (Apple's systems: hxmc.rt.OsVersion)
+	static function apple():Bool
+		return Lower.targetOs == 1;
 
 	// (JNI: Linux, Android and macOS, hxmc.rt.JniKind)
 	static function jni():Bool
@@ -99,6 +106,7 @@ class RuntimeSymbols {
 		{sym: "hxmc_interp_enter", kind: FUNC, families: NATIVE, by: "InterpGen: an interpreted function's entry stub", when: interp},
 		{sym: "hxmc_interp_pool_enter", kind: FUNC, families: NATIVE, by: "interp.InterpAbi: the entries' pools of a Mir host", when: interp},
 		{sym: "rt_stack_overflow", kind: FUNC, families: WASM32, by: "MirWriter.raiseHw: the shadow stack's end"},
+		{sym: "rt_poll", kind: FUNC, families: NATIVE, by: "Safepoints: a loop's or a function's poll (threads, or -D hxmc.safepoints=1)"},
 		{sym: "rt_cstack_overflow", kind: FUNC, families: WASM32, by: "WasmGen: a frame's prologue"},
 		{sym: "rt_blocking_enter", kind: FUNC, families: NATIVE, by: "MirBuild.cCall: a C call's safe region"},
 		{sym: "rt_blocking_leave", kind: FUNC, families: NATIVE, by: "Lower.callback: a callback's wrapper leaves the caller's safe region; DataGen.objcCaught: a message's, which an Objective-C exception left"},
@@ -112,6 +120,7 @@ class RuntimeSymbols {
 		{sym: "rt_objc_weak_cell", kind: FUNC, families: NATIVE, by: "FnLower.assign: a weak id field's first store"},
 		{sym: "rt_objc_box", kind: FUNC, families: NATIVE, by: "FnLower.coerce: an id where a reference goes"},
 		{sym: "rt_objc_unbox", kind: FUNC, families: NATIVE, by: "FnLower.coerce: a boxed id"},
+		{sym: "rt_os_at_least", kind: IMPL, families: NATIVE, by: "FnLower.available: hxmc.Platform.supports' test at run time", when: apple},
 		{sym: "rt_objc_is", kind: FUNC, families: NATIVE, by: "FnLower.objcTestDyn: a caught value's or a Dynamic's test of an Objective-C class"},
 		{sym: "rt_objc_block_new", kind: FUNC, families: NATIVE, by: "FnLower.blockOf: a function made a block"},
 		{sym: "rt_objc_block_get", kind: FUNC, families: NATIVE, by: "ObjC.invoke: a block's invoke finds its closure"},
@@ -178,6 +187,8 @@ class RuntimeSymbols {
 		{sym: "hxmc_alloc_slow", kind: FUNC, families: LINEAR, by: "MemLower.alloc, DataGen's allocators, x64.Emit, WasmEmitter"},
 		{sym: "hxmc_alloc_slow_raw", kind: FUNC, families: LINEAR, by: "MemLower.allocDyn (Mem.allocRaw, Mem.allocArrayRaw)"},
 		{sym: "hxmc_barrier_slow", kind: FUNC, families: LINEAR, by: "MirBuild: the write barrier"},
+		{sym: "hxmc_mark_slow", kind: FUNC, families: NATIVE, by: "MemLower.markBarrier: the deletion barrier", when: gcLow},
+		{sym: "rt_marking", kind: DATA, families: NATIVE, by: "MemLower.markBarrier: the deletion barrier", when: gcLow},
 		{sym: "rt_icache_miss", kind: FUNC, families: LINEAR, by: "MirBuild: an inline cache's miss"},
 		{sym: "hx_box_int", kind: FUNC, families: LINEAR, by: "MemLower.boxFrom"},
 		{sym: "hx_box_bool", kind: FUNC, families: LINEAR, by: "MemLower.boxFrom"},

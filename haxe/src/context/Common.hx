@@ -154,8 +154,6 @@ class CompilerCallbacks {
 
 class FileKeys {
 	var cache:Map<String, String> = [];
-	var virtualCounter = 0;
-
 	public function new() {}
 
 	public function get(file:String):String {
@@ -166,8 +164,7 @@ class FileKeys {
 	}
 
 	public function generateVirtual(mpath:GlobalTypePath, step:Int):String {
-		virtualCounter++;
-		return (mpath.pack.length == 0 ? "." : mpath.pack.join("/")) + "/" + mpath.name + "_" + step + "_" + virtualCounter;
+		return (mpath.pack.length == 0 ? "." : mpath.pack.join("/")) + "/" + mpath.name + "_" + step;
 	}
 }
 
@@ -436,9 +433,11 @@ typedef CommonContext = {
 	var info:(msg:String, p:Pos, ?depth:Int) -> Void;
 	var warning:(w:WarningCode, options:Array<Array<WarningOption>>, msg:String, p:Pos, ?depth:Int) -> Void;
 	var warningOptions:Array<Array<WarningOption>>;
+	var scopedWarningOptions:Array<core.Warning.ScopedWarningOption>;
 	var getMessages:Void->Array<CompilerMessage>;
 	var filterMessages:(CompilerMessage->Bool)->Void;
-	var runCommand:String->Int;
+	/* [cwd]: the directory to run the command in, if not the current one */
+	var runCommand:(cmd:String, ?cwd:String) -> Int;
 	var runCommandArgs:String->Array<String>->Int;
 	// typing setup
 	var loadExternType:Array<ExternTypeLoader>; // allow finding types which are not in sources
@@ -462,6 +461,8 @@ typedef CommonContext = {
 	var features:Map<String, Bool>;
 	var modules:Array<ModuleDef>;
 	var types:Array<ModuleType>;
+	// port: type-order prerequisites from the final sort, for hxmc's initializer graph.
+	var staticInitDependencies:Null<Map<TClass, Array<TClass>>>;
 	var resources:core.ds.OcamlHashtbl<String, haxe.io.Bytes>;
 	// target-specific
 	var flashVersion:Float;
@@ -489,7 +490,7 @@ class Common {
 		defines: com.defines,
 		basic: com.basic,
 		classPaths: com.classPaths,
-		runCommand: com.runCommand,
+		runCommand: cmd -> com.runCommand(cmd),
 		runCommandArgs: com.runCommandArgs,
 		warning: com.warning,
 		error: com.error,
@@ -501,7 +502,20 @@ class Common {
 		modules: com.modules,
 		main: com.main,
 		types: com.types,
-		resources: com.resources,
+		resources: {
+			var l = com.resources.fold((k, v, acc:Array<{k:String, v:haxe.io.Bytes}>) -> {
+				acc.push({k: k, v: v});
+				acc;
+			}, []);
+			// port: OCaml 'compare' on the pairs: the name, then the bytes
+			l.sort((a, b) -> {
+				var c = core.ds.Key.compareStrings(a.k, b.k);
+				c != 0 ? c : a.v.compare(b.v);
+			});
+			var h = new core.ds.OcamlHashtbl(core.ds.OcamlHash.hashString, (a:String, b:String) -> a == b, l.length);
+			for (e in l) h.add(e.k, e.v);
+			h;
+		},
 		nativeLibs: switch com.platform {
 			case Jvm: [for (l in com.nativeLibs.javaLibs) (cast l : NativeLibraries.NativeLibraryBase)];
 			case Flash: [for (l in com.nativeLibs.swfLibs) (cast l : NativeLibraries.NativeLibraryBase)];
@@ -533,6 +547,13 @@ class Common {
 		if (com.display.dmsFullTyping) m.mExtra.mCacheBoundObjects.push(Message(Message.makeMessage(com.isMacroContext, msg, p, 0,
 			MKWarning(w, options))));
 		com.warning(w, options, msg, p);
+	}
+
+	public static function scopedWarningMode(com:CommonContext, w:WarningCode, p:Pos):Null<WarningMode> {
+		var scoped = com.scopedWarningOptions;
+		if (scoped.length == 0) return null;
+		var inScope = p.pfile == "?" ? function(_) return false : core.SourceScope.matcher(com.classPaths, p.pfile);
+		return core.Warning.matchesScoped(w, scoped, inScope);
 	}
 
 	// Defines
@@ -825,7 +846,7 @@ class Common {
 			platform: Cross,
 			config: defaultConfig,
 			customExt: null,
-			runCommand: function(cmd) return Sys.command(cmd),
+			runCommand: function(cmd, ?cwd) return macros.eval.EvalProcess.command(cmd, cwd),
 			runCommandArgs: function(s, args) return com.runCommand(s + " " + args.join(" ")),
 			emptyClassPath: new core.ClassPath.DirectoryClassPath("", User),
 			classPaths: new core.ClassPaths(),
@@ -837,6 +858,7 @@ class Common {
 			packageRules: new haxe.ds.StringMap(),
 			file: "",
 			types: [],
+			staticInitDependencies: null,
 			callbacks: new CompilerCallbacks(),
 			globalMetadata: [],
 			modules: [],
@@ -862,6 +884,10 @@ class Common {
 					woWarning: w,
 					woMode: WMDisable
 				} : core.Message.WarningOption))
+			],
+			scopedWarningOptions: [
+				{opt: {woWarning: WDeprecated, woMode: WMDisable}, scope: core.SourceScope.SourceScopeKind.Lib(null)},
+				{opt: {woWarning: WDeprecated, woMode: WMDisable}, scope: core.SourceScope.SourceScopeKind.Std}
 			],
 			error: function(_, _) throw "Uninitialized error handler",
 			errorExt: function(_) throw "Uninitialized error handler",
@@ -959,6 +985,7 @@ class Common {
 		out.classPaths = new core.ClassPaths();
 		out.main = {mainPath: null, mainFile: null, mainExpr: null};
 		out.types = [];
+		out.staticInitDependencies = null;
 		out.callbacks = new CompilerCallbacks();
 		out.modules = [];
 		out.moduleLut = new ModuleLut();
@@ -976,11 +1003,22 @@ class Common {
 		return out;
 	}
 
-	// port: Extc.filetime returns zero when stat fails (including absent import.hx).
-	// port: Extc.filetime: st_mtime, whole seconds, on POSIX; GetFileTime's 100 ns units on Windows
+	// port: Vfs.mtime: zero when stat fails (including absent import.hx), full
+	// precision (core.Vfs.statInfo)
 	public static function fileTime(file:String):Float {
-		var t = try sys.FileSystem.stat(file).mtime.getTime() / 1000.0 catch (_:Dynamic) return 0.;
-		return core.Globals.isWindows ? t : Math.ffloor(t);
+		return core.Vfs.mtime(file);
+	}
+
+	/* Writes [content] to [file] unless the file already has exactly this content. */
+	public static function writeFileIfChanged(file:String, content:haxe.io.Bytes):Void {
+		var same = try {
+			var old = sys.io.File.getBytes(file);
+			old.length == content.length && old.compare(content) == 0;
+		} catch (_:Dynamic) false;
+		if (!same) {
+			sys.io.File.saveBytes(file, content);
+			core.Vfs.invalidate(file);
+		}
 	}
 
 	public static final flashVersions = [
@@ -1105,6 +1143,7 @@ class Common {
 			if (field == "*") result = !hasDce(com) || switch found {
 				case TClassDecl(c): hasClassFlag(c, CUsed);
 				case TAbstractDecl(a): Meta.has(Meta.ValueUsed, a.aMeta);
+				case TEnumDecl(e): hasEnumFlag(e, EnUsed);
 				case _: Meta.has(Meta.Used, tInfos(found).mtMeta);
 			};
 			else switch found {

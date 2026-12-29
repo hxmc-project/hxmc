@@ -94,10 +94,6 @@ does; a harness case checks the port's behaviour and names the divergence;
 it gets a row in hxmc's issue of upstream bugs (#124). No issue is filed
 upstream. When the pin moves past upstream's fix, the divergence goes. The divergences:
 
-- The compilation server goes on after a client that connects and closes
-  without a request, or sends nothing: upstream's `wait_loop` (5.0) ends
-  there, 4.3's went on (`compiler.server.Server.waitLoop`; the Server
-  harness's `misc:empty-connection`).
 - An abstract's overloaded call operators (`@:op(a())`) read back from HXB
   are the impl class's statics of the other operator functions, as when
   typed. Upstream's reader makes them separate fields, while the writer
@@ -151,12 +147,42 @@ upstream. When the pin moves past upstream's fix, the divergence goes. The diver
   `ServerCache.cleanup`, taint reason `MacroInterpreterReset`;
   server-verify's `a build macro's persistent state, after an error in a
   macro`, `make dev-check`).
+- With `-D hxmc.markup-braces`, a markup literal reads the code in its
+  braces as an expression, as JSX does: its strings (with `${}`), comments
+  and braces are passed over, and a `<` is markup only where an expression
+  starts. In a tag, a `(` right after a name is read the same way
+  (domkit's `<view(a, b)` and `if(c)`). Upstream's `not_xml` reads tags
+  everywhere, so a comparison or markup in an attribute (`<x y={a < b} />`,
+  `<x y={i -> <b/>} />`) leaves the root's opening tag: its `/>` no longer
+  closes the literal, which is then unterminated. Tags outside braces are read as upstream reads them.
+  Unlike upstream, an unbalanced `{` in a literal's text leaves it
+  unterminated (`&lbrace;` instead). Without the define, literals are read
+  as upstream reads them (`syntax.Lexer.lexXmlBraces`, `markupEnd`; the
+  unit test `MarkupTest`; #194).
+- HL/C output is written one module at a time. Upstream writes the modules
+  in parallel, and they share a cache of string hashes: when two strings
+  hash to the same value, whichever module asks first keeps it and the
+  other gets the next free value. So upstream's output can change from run
+  to run when there is a collision. The port's output is always what
+  upstream produces without parallelism. (`generators.Hl2c.writeC`)
 
-## The one exception to byte identity
+## Host differences
 
-hl/c's digest names of types whose description holds a closure depend on
-the reference binary's own machine code. The port writes a documented
-placeholder instead, and the harnesses normalize only those names
-([testing.md](testing.md#two-exceptions-to-byte-identity),
-`haxe/test/HlcNames.hx`). A new case of this kind extends both, never a
-general tolerance.
+Some of what the reference compiler does depends on the operating system.
+Where the system the port runs on cannot do it, the port fails with a clear
+error, or does what upstream itself does on a system without that feature.
+These are not divergences: no bug of the reference is fixed.
+
+The port runs as hxmc's native builds and as its WebAssembly build. It is
+also compiled for hl and neko, to check that it compiles, but never run there.
+
+- **WebAssembly.** WASI has no processes and no file change notifications.
+  A macro's `sys.io.Process` and `Sys.command`, `--cmd`, and the commands
+  that generators run all fail with "... is not supported on WASI". With
+  `HAXE_VFS=watch`, the server checks every directory again on each
+  compilation instead of watching it, which is also what upstream does on
+  macOS. (`core.Vfs`)
+- **hl and neko.** These have no libuv, so a macro cannot start a process,
+  and the server never watches directories or sees symbolic links. Since
+  the port is never run there, this only has to compile.
+  (`macros.eval.EvalProcess`)

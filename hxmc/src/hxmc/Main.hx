@@ -17,6 +17,7 @@ package hxmc;
 //                                   which a packager puts in an APK)
 //   -D hxmc.exports=<names>         the names a shared library exports (its soname: the output's file name)
 //   -D hxmc.ios-min-version=<x.y>   iOS, Mac Catalyst: the oldest iOS version an output runs on (15.0, the floor)
+//   -D hxmc.macos-min-version=<x.y> macOS: the oldest version an output runs on (11.0 arm64, 10.15 x86-64: the floors)
 //   -D hxmc.ios-sdk-version=<x.y>   iOS, Mac Catalyst: the SDK an output declares (26.0: the App Store's minimum)
 //   -D hxmc.fixup-chains[=0]        a Mach-O output's fixups as chains, or not (default: an iPhone's alone)
 //   -D hxmc.dsym                    a Mach-O output's debug symbols beside it: <output>.dSYM
@@ -33,6 +34,9 @@ package hxmc;
 //                                   lines (StackTable)
 //   -D hxmc.stacks                  the table and stacks in every program: an uncaught exception's
 //                                   report names the frames of its throw
+//   -D hxmc.paths=<dir>=<label>,... the program's strings name the sources under each dir by its label
+//                                   (a position's file in a check, a macro's string): a web build
+//                                   published shows no one where it was built (Lower.shown)
 //   -D hxmc.native-array-outofbounds=throws|silent
 //                                   NativeArray/Vector accesses out of bounds throw, or read the
 //                                   default and write nothing (default: not tested)
@@ -186,6 +190,7 @@ class Main {
 		// (genjs's order: `Hashtbl.fold (fun name data acc -> (name,data) :: acc) com.resources []`)
 		hxmc.ir.Lower.resources = com.resources.fold((name, data, acc:Array<{name:String, data:haxe.io.Bytes}>) -> [{name: name, data: data}].concat(acc), []);
 		hxmc.ir.Lower.bounds = opts.bounds;
+		hxmc.ir.Lower.paths = opts.paths;
 		hxmc.ir.Lower.nullChecks = opts.nullChecks;
 		hxmc.ir.Lower.spanChecks = opts.spanChecks;
 		hxmc.ir.Lower.verifyTags = opts.verifyTags;
@@ -200,6 +205,7 @@ class Main {
 		hxmc.ir.Lower.targetArm = abi.arm ? 1 : 0;
 		hxmc.ir.Lower.targetCode = MirBuild.targetCode(abi);
 		hxmc.ir.Lower.targetPlatform = abi.platformCode();
+		hxmc.ir.Lower.targetMin = abi.os == "macos" ? opts.minos(abi) : 0;
 		// (a compiler with Mir macros and --run, for a native target: Mem.mirHost)
 		hxmc.ir.Lower.mirHost = !abi.wasm && Lambda.exists(com.types, t -> switch t {
 			case TClassDecl(c): c.clPath.pack.join(".") == "hxmc.interp" && c.clPath.name == "MirMacros";
@@ -219,6 +225,10 @@ class Main {
 		// out after the lowering, StackTable; -debug writes DWARF lines from
 		// them; they change no code)
 		hxmc.ir.Lower.lines = (opts.debugLines || opts.stacks) && !abi.wasm;
+		var gc = core.Define.rawDefinedValueSafe(com.defines, "hxmc.gc", "");
+		// (wasm32 keeps its own copying collector: docs/hxmc.md, "Low latency")
+		if (gc == "low-latency" && abi.wasm) throw "hxmc: -D hxmc.gc=low-latency: the low-latency collector is native only; " + abi.name + " keeps its copying collector";
+		hxmc.ir.Lower.gcLow = !abi.wasm && gc == "low-latency";
 		hxmc.ir.Reach.stacksAlways = opts.stacksAlways;
 		// the runtime's symbols generated code may call by name, defined by the
 		// modules hxmc.rt.Runtime imports for the target, whatever this program calls
@@ -228,10 +238,10 @@ class Main {
 		hxmc.ir.HeaderCheck.start(headerCheck);
 		var t0 = haxe.Timer.stamp();
 		hxmc.ir.KernelCheck.seconds = 0;
-		var prog = hxmc.ir.Lower.program(mainClass, com.types, com.basic);
+		var prog = hxmc.ir.Lower.program(mainClass, com);
 		if (opts.stats) {
 			Sys.println('hxmc: lowering ${Std.int((haxe.Timer.stamp() - t0) * 1000)} ms (since start ${Std.int((t0 - start) * 1000)} ms)');
-			Sys.println('hxmc: raw memory check ${Std.int(hxmc.ir.RawCheck.seconds * 1000)} ms, kernel check ${Std.int(hxmc.ir.KernelCheck.seconds * 1000)} ms');
+			Sys.println('hxmc: raw memory check ${Std.int(hxmc.ir.RawCheck.seconds * 1000)} ms, kernel check ${Std.int(hxmc.ir.KernelCheck.seconds * 1000)} ms, availability check ${Std.int(hxmc.ir.AvailCheck.seconds * 1000)} ms');
 		}
 		if (headerCheck != null) hxmc.ir.HeaderCheck.write(headerCheck, abi.name);
 		if (Options.on("hxmc.lower-only", false, com.defines)) return; // (profiling the lowering)

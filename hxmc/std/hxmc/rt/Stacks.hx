@@ -39,6 +39,8 @@ class Stacks {
 	public static inline var STACKS = 2;
 	// functions compiled by LLVM on windows-x86_64 (StackTable.WIN64_LLVM: callerOf)
 	public static inline var WIN64_LLVM = 8;
+	// six bits from this one on: outerOf's offset, in words (StackTable.HANDLER_PREV)
+	public static inline var HANDLER_PREV = 4;
 
 	@:hxmc.unsafe public static inline function flags():Int
 		return Mem.sym("hxmc_stack_flags").toI64().toInt();
@@ -139,6 +141,11 @@ class Stacks {
 		return true;
 	}
 
+	// the return address in frame record f, without the signature of a
+	// function that signs it (arm64 pointer authentication, hxmc's Abi.pac)
+	@:hxmc.unsafe static inline function retOf(f:Ptr):Ptr
+		return Mem.strip(Mem.getPtr(f, 8));
+
 	// the frame record of the caller of record f's function (ret: f's return
 	// address, into the caller): the rbp f's function saved, the caller's
 	// record where the caller keeps it there (the native code: push rbp, mov
@@ -235,7 +242,7 @@ class Stacks {
 		var n = 0;
 		var interp = !ic.isNull();
 		while (n < max && !f.isNull() && (f.toI64() & 7) == 0 && (limit.isNull() || f.ult(limit))) {
-			var ret = Mem.getPtr(f, 8);
+			var ret = retOf(f);
 			var up = callerOf(f, ret);
 			if (limit.isNull()) {
 				// (the caller is a function of the table: its frame record is one)
@@ -456,6 +463,7 @@ class Stacks {
 	// throws 2.3 million times, 150 frames deep on average: 2.3 s more
 	// recorded whole, against 7 s)
 	@:hxmc.unsafe @:hxmc.withStacks public static function recordThrow(handler:Ptr) {
+		recorded = false;
 		if (rethrowing) {
 			rethrowing = false;
 			// (the first throw's record stopped at the catch passing it on, whose frame is live)
@@ -464,6 +472,8 @@ class Stacks {
 			thrownTop = handler.isNull() ? Ptr.nil() : walkEnd;
 			thrownTopKind = walkEndKind;
 			thrownTopFrames = walkEndFrames;
+			thrownOuter = outerOf(handler);
+			recorded = true;
 			return;
 		}
 		if ((flags() & EXCEPTION_STACKS) != 0) {
@@ -486,7 +496,36 @@ class Stacks {
 			thrownTop = handler.isNull() ? Ptr.nil() : walkEnd;
 			thrownTopKind = walkEndKind;
 			thrownTopFrames = walkEndFrames;
-		}
+		} else return;
+		thrownOuter = outerOf(handler);
+		recorded = true;
+	}
+
+	// whether the record is the last throw's: made, or gone on with (a
+	// throw recordThrow leaves out does not record)
+	@:hxmc.threadLocal public static var recorded:Bool;
+
+	// the try around the one that caught the last recorded throw (its jump
+	// buffer; null: none), where that catch's own throws go
+	@:hxmc.threadLocal static var thrownOuter:Ptr;
+
+	// the handler of the try around handler's (Abi.handlerPrev)
+	@:hxmc.unsafe static inline function outerOf(handler:Ptr):Ptr
+		return handler.isNull() ? Ptr.nil() : Mem.getPtr(handler, ((flags() >> HANDLER_PREV) & 63) * 8);
+
+	// whether a throw to handler comes from the catch of the last recorded
+	// throw: that try left (handler the one around it: not a try entered
+	// since, of this call or of another whose frame is in the same place),
+	// the function that caught it still running, below here (its record,
+	// where that stack stops, live)
+	@:hxmc.unsafe public static function caughtLive(handler:Ptr):Bool
+		return !thrown.isNull() && !thrownTop.isNull() && handler == thrownOuter && reaches(thrownTop);
+
+	@:hxmc.unsafe static function reaches(top:Ptr):Bool {
+		var f = Mem.frame();
+		while (!f.isNull() && f.ult(top) && (f.toI64() & 7) == 0 && known(retOf(f)))
+			f = callerOf(f, retOf(f));
+		return f == top;
 	}
 
 	// the frame record of the function that caught the last throw (where its
@@ -519,10 +558,7 @@ class Stacks {
 		var top = thrownTop;
 		if (top.isNull() || n >= MAX) return n;
 		// (the catching function's record on the stack of this call: its frame is live)
-		var f = Mem.frame();
-		while (!f.isNull() && f.ult(top) && (f.toI64() & 7) == 0 && known(Mem.getPtr(f, 8)))
-			f = callerOf(f, Mem.getPtr(f, 8));
-		if (f != top) return n;
+		if (!reaches(top)) return n;
 		return n + walkFrom(top, buf.add(8 * n), MAX - n, Ptr.nil(), thrownTopKind, thrownTopFrames);
 	}
 
@@ -674,7 +710,17 @@ class Stacks {
 	// throw, as haxe.CallStack.toString prints them, on stderr
 	@:hxmc.unsafe(gc) @:hxmc.withStacks public static function report() {
 		var buf = Mem.stack(8 * MAX);
-		var n = walk(buf, MAX);
+		print(buf, walk(buf, MAX));
+	}
+
+	// the last recorded throw's stack, as report prints the stack (an uncaught
+	// throw: its record goes to the end of the stack)
+	@:hxmc.unsafe(gc) @:hxmc.withStacks public static function reportThrow() {
+		var buf = Mem.stack(8 * MAX);
+		print(buf, lastThrowInto(buf));
+	}
+
+	@:hxmc.unsafe(gc) static function print(buf:Ptr, n:Int) {
 		var s = new StringBuf();
 		var k = 0;
 		while (k < n) {

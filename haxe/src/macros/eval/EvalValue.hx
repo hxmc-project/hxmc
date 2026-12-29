@@ -23,6 +23,7 @@ import core.Globals.Pos;
 import core.ds.AtomicLazy;
 import core.ds.GlobalsIntMap;
 import core.ds.OcamlHashtbl;
+import core.ds.OcamlHashtbl.OcamlHashtblCell;
 import haxe.io.Bytes;
 import haxe.ds.Vector;
 
@@ -272,7 +273,8 @@ enum Value {
 	VNull;
 	VTrue;
 	VFalse;
-	VInt32(i:Int);
+	// An Int: a signed 32-bit value, unboxed (see [wrap32]).
+	VInt(i:Int);
 	VFloat(f:Float);
 	VEnumValue(e:VenumValue);
 	VObject(o:Vobject);
@@ -546,10 +548,10 @@ class EvalValueTools {
 	public static function equals(a:Value, b:Value):Bool {
 		return switch [a, b] {
 			case [VTrue, VTrue] | [VFalse, VFalse] | [VNull, VNull]: true;
-			case [VInt32(a), VInt32(b)]: a == b;
+			case [VInt(a), VInt(b)]: a == b;
 			case [VFloat(a), VFloat(b)]: a == b;
-			case [VFloat(a), VInt32(b)]: a == (b : Float);
-			case [VInt32(a), VFloat(b)]: (a : Float) == b;
+			case [VFloat(a), VInt(b)]: a == (b : Float);
+			case [VInt(a), VFloat(b)]: (a : Float) == b;
 			case [VEnumValue(a), VEnumValue(b)]: a == b || (a.eindex == b.eindex && a.eargs.length == 0 && b.eargs.length == 0
 					&& a.epath == b.epath);
 			case [VObject(vo1), VObject(vo2)]: vo1 == vo2;
@@ -572,7 +574,7 @@ class EvalValueTools {
 	}
 
 	// port: `ValueHashtbl`: Hashtbl.Make with `equals` and a constant hash.
-	public static function createValueHashtbl<V>():OcamlHashtbl<Value, V> return new OcamlHashtbl(_ -> 0, equals, 0);
+	public static function createValueHashtbl<V>():OcamlHashtbl<Value, V> return new ValueHashtbl();
 
 	public static final vnull = VNull;
 	public static final vtrue = VTrue;
@@ -596,13 +598,17 @@ class EvalValueTools {
 	// and HashLink allocations cost more than OCaml's (deviation: upstream boxes each).
 	static final smallInts:Vector<Value> = {
 		var v = new Vector<Value>(1024 + 128);
-		for (i in 0...v.length) v[i] = VInt32(i - 128);
+		for (i in 0...v.length) v[i] = VInt(i - 128);
 		v;
 	};
 
+	// [i] wrapped to a signed 32-bit value, as an Int holds it. This needs an OCaml [int] of
+	// at least 32 bits, so 32-bit builds (31-bit [int]) are not supported.
+	// port: a Haxe Int already is a wrapped signed 32-bit value, so wrap32 is the identity
+	// and vint and vint32 are the same.
 	public static inline function vint(i:Int):Value return vint32(i);
 
-	public static inline function vint32(i:Int):Value return i >= -128 && i < 1024 ? smallInts[i + 128] : VInt32(i);
+	public static inline function vint32(i:Int):Value return i >= -128 && i < 1024 ? smallInts[i + 128] : VInt(i);
 
 	public static inline function vint64(i:haxe.Int64):Value return VInt64(i);
 
@@ -642,5 +648,140 @@ class Vsocket {
 
 	public function new(fd:Dynamic) {
 		this.fd = fd;
+	}
+}
+
+// port: upstream's `ValueHashtbl` hashes every value to 0, so every lookup
+// calls `equals` on every key in the table: ObjectMap is linear.
+// This table keeps that single bucket, so iteration order is unchanged, and
+// adds an index for keys that `equals` compares by identity only (instances
+// and anonymous objects): a lookup with such a key reads the index instead of
+// scanning. Results stay the same as upstream's because the index is only
+// used while each such key has exactly one binding and no key is lazy (a
+// VLazy can force to any value). An `add` of a key that is already bound, or
+// any lazy key, turns the index off until the table is cleared.
+class ValueHashtbl<V> extends OcamlHashtbl<Value, V> {
+	var index:Null<haxe.ds.ObjectMap<{}, OcamlHashtblCell<Value, V>>> = new haxe.ds.ObjectMap();
+
+	public function new() {
+		super(_ -> 0, EvalValueTools.equals, 0);
+	}
+
+	// the object behind a key that is compared by identity only, else null
+	static function identity(v:Value):Null<{}> {
+		return switch v {
+			case VInstance(vi): vi;
+			case VObject(vo): vo;
+			case _: null;
+		}
+	}
+
+	static inline function isLazy(v:Value):Bool return v.match(VLazy(_));
+
+	override function clear() {
+		super.clear();
+		index = new haxe.ds.ObjectMap();
+	}
+
+	override function reset() {
+		super.reset();
+		index = new haxe.ds.ObjectMap();
+	}
+
+	override function copy():OcamlHashtbl<Value, V> {
+		var h = new ValueHashtbl<V>();
+		h.index = index == null ? null : new haxe.ds.ObjectMap();
+		while (h.data.length < data.length) h.resize();
+		for (i in 0...data.length) {
+			var tail:Null<OcamlHashtblCell<Value, V>> = null;
+			var c = data[i];
+			while (c != null) {
+				var n = new OcamlHashtblCell(c.key, c.data, null);
+				if (tail == null) h.data[i] = n else tail.next = n;
+				tail = n;
+				var o = identity(n.key);
+				if (o != null && h.index != null) h.index.set(o, n);
+				c = c.next;
+			}
+		}
+		h.size = size;
+		return h;
+	}
+
+	override function add(key:Value, value:V) {
+		var o = identity(key);
+		if (index != null && (isLazy(key) || o != null && index.exists(o))) index = null;
+		if (index == null || o == null) {
+			super.add(key, value);
+			return;
+		}
+		var i = keyIndex(key);
+		var c = new OcamlHashtblCell(key, value, data[i]);
+		data[i] = c;
+		index.set(o, c);
+		size++;
+		if (size > data.length << 1) resize();
+	}
+
+	override function replace(key:Value, value:V) {
+		if (index != null && isLazy(key)) index = null;
+		var o = index == null ? null : identity(key);
+		if (o == null) {
+			// (such a key never equals an indexed key, so the plain scan is right)
+			super.replace(key, value);
+			return;
+		}
+		var c = index.get(o);
+		if (c != null) {
+			c.key = key;
+			c.data = value;
+			return;
+		}
+		var i = keyIndex(key);
+		c = new OcamlHashtblCell(key, value, data[i]);
+		data[i] = c;
+		index.set(o, c);
+		size++;
+		if (size > data.length << 1) resize();
+	}
+
+	override function remove(key:Value) {
+		if (index != null && isLazy(key)) index = null;
+		var o = index == null ? null : identity(key);
+		if (o == null) {
+			super.remove(key);
+			return;
+		}
+		var c = index.get(o);
+		if (c == null) return;
+		index.remove(o);
+		var i = keyIndex(key);
+		if (data[i] == c) data[i] = c.next else {
+			var p = data[i];
+			while (p.next != c) p = p.next;
+			p.next = c.next;
+		}
+		size--;
+	}
+
+	override function find(key:Value):V {
+		var o = index == null ? null : identity(key);
+		if (o == null) return super.find(key);
+		var c = index.get(o);
+		if (c == null) throw core.ds.NotFound.raise();
+		return c.data;
+	}
+
+	override function findOpt(key:Value):Null<V> {
+		var o = index == null ? null : identity(key);
+		if (o == null) return super.findOpt(key);
+		var c = index.get(o);
+		return c == null ? null : c.data;
+	}
+
+	override function mem(key:Value):Bool {
+		var o = index == null ? null : identity(key);
+		if (o == null) return super.mem(key);
+		return index.exists(o);
 	}
 }

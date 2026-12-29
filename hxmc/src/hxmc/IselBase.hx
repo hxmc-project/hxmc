@@ -155,6 +155,46 @@ class IselBase {
 		if (s >= LFunc.NPHYS) f.setHint(s, d);
 	}
 
+	// whether v's register holds it zero-extended (x86-64 and arm64: a 32-bit
+	// operation zeroes the upper half): an Int loaded (a load into
+	// a 32-bit register zeroes the upper half), a phi of such (its copies are
+	// of 64 bits); whose ZExt is then a copy, and with nonNeg, when it is not
+	// negative either (a byte or 16-bit unit loaded unsigned, a constant),
+	// its SExt
+	var counters:Null<hxmc.Opt> = null; // (the function's loop counters: Opt.nonNegative)
+
+	function zeroExtended(v:Int, nonNeg:Bool, depth = 0):Bool {
+		var i = m.vals[v];
+		if (folded[v] && i.op != Const) return false;
+		inline function nonNegConst(x:Int):Bool {
+			var c = m.vals[x];
+			return c.op == Const && c.ty == I32 && c.sym == null && c.imm >= 0;
+		}
+		return switch i.op {
+			case Load: i.ty == I32 && i.size <= 4 && (!nonNeg || i.size < 4 && !i.signed);
+			case Const: i.ty == I32 && i.sym == null && i.imm >= 0;
+			case Cmp: true;
+			// (32-bit operations: the upper half zeroed; x >>> k, x & c not negative)
+			case Add | Sub | Mul | Div | UDiv | Rem | URem | Neg | Not | F2I if (!nonNeg && i.ty == I32): true;
+			case Shr | Shl if (i.ty == I32 && nonNegConst(i.b) && m.vals[i.b].imm & 31 != 0): !nonNeg || i.op == Shr;
+			case And if (i.ty == I32): !nonNeg || nonNegConst(i.a) || nonNegConst(i.b);
+			case Or | Xor if (i.ty == I32 && depth < 2):
+				!nonNeg || zeroExtended(i.a, true, depth + 1) && zeroExtended(i.b, true, depth + 1);
+			// (a loop's counter, below a bound where incremented: 0 and up in
+			// the register too, a 64-bit lea of it never carrying into the upper half)
+			case Phi if (i.ty == I32 && (counters ?? (counters = new hxmc.Opt(m))).nonNegative(v)): true;
+			// (a step of such a counter, below 2^31: its 64-bit lea is the sum)
+			case Add if (i.ty == I32 && m.vals[i.b].op == Const && m.vals[i.b].sym == null && !folded[i.a] && depth < 4 && zeroExtended(i.a, true, depth + 1)
+				&& (counters ?? (counters = new hxmc.Opt(m))).nonNegativeSum(v)): true;
+			case Phi if (depth < 2 && i.ty == I32):
+				var all = true;
+				for (a in i.args)
+					if (a != v && !zeroExtended(a, nonNeg, depth + 1)) all = false;
+				all;
+			case _: false;
+		}
+	}
+
 	// the absolute symbol of a symbolic constant (its immediate is the addend)
 	function isymOf(v:Int):Null<String> {
 		var i = m.vals[v];
@@ -222,6 +262,8 @@ class IselBase {
 			var s = mf.slots[k];
 			f.slot(taken[k] ? s.size : 0, taken[k] ? s.align : 1);
 		}
+		for (k in mf.exposed)
+			if (taken[k]) f.exposed = true;
 		vreg = hxmc.Lir.Arrays.filled(mf.vals.length, -1);
 		useCount = hxmc.Lir.Arrays.filled(mf.vals.length, 0);
 		folded = new Vector(mf.vals.length);
@@ -246,12 +288,18 @@ class IselBase {
 		for (b in mf.blocks)
 			if (b.id >= maxId) maxId = b.id + 1;
 		lb = new Vector<LBlock>(maxId);
+		// (the loops' depths from the Mir's loop nest: Regalloc's spill costs)
+		var cfg = mf.cfg();
+		cfg.loops();
 		for (b in layout) {
 			var l = new LBlock(f.blocks.length);
 			l.cold = b.cold;
+			var x = cfg.index(b);
+			l.loopDepth = x >= 0 ? cfg.loopDepth[x] : 0;
 			lb[b.id] = l;
 			f.blocks.push(l);
 		}
+		f.depths = true;
 		tlsBase = -1;
 		var usesTls = false;
 		if (abi.tls != LocalExec)
@@ -305,6 +353,7 @@ class IselBase {
 			if (pendingBase) tlsBaseCall();
 			flush();
 		}
+		placeEdges();
 		// successor edges (for liveness), including the critical-edge blocks added on the way
 		for (l in f.blocks) {
 			l.succs = [];
@@ -366,13 +415,57 @@ class IselBase {
 		if (folded[v]) materialize(m.vals[v], d) else mov(d, reg(v), 8);
 	}
 
+	var edgeBlocks:Array<LBlock> = []; // the critical-edge blocks added, in order
+	var edgeFrom:Array<LBlock> = []; // and the block each leaves
+
+	// Each critical-edge block laid out right after the block it leaves,
+	// rather than after the function (blocks end in explicit jumps, those
+	// to the next block dropped when emitted): the values its phi copies read
+	// stay live to there, and at the end they all reached across the whole
+	// function, a function with many joins spending most of register
+	// allocation on them. (A cold one from a hot block stays at the end.)
+	function placeEdges() {
+		var ne = edgeBlocks.length;
+		if (ne == 0) return;
+		var after = new haxe.ds.ObjectMap<LBlock, Array<LBlock>>();
+		var tail = [];
+		for (k in 0...ne) {
+			var e = edgeBlocks[k], b = edgeFrom[k];
+			if (e.cold && !b.cold) {
+				tail.push(e);
+				continue;
+			}
+			var l = after.get(b);
+			if (l == null) after.set(b, l = []);
+			l.push(e);
+		}
+		var nl = f.blocks.length - ne;
+		var order = [];
+		for (bi in 0...nl) {
+			var b = f.blocks[bi];
+			order.push(b);
+			var l = after.get(b);
+			if (l != null) for (e in l) order.push(e);
+		}
+		for (e in tail) order.push(e);
+		for (k in 0...order.length) {
+			f.blocks[k] = order[k];
+			order[k].id = k;
+		}
+		edgeBlocks = [];
+		edgeFrom = [];
+	}
+
 	// a branch from Mir block b to `to`: through an edge block when the edge is critical
 	function edgeTarget(b:MBlock, to:MBlock):LBlock {
 		if (!(to.ins.length > 0 && to.ins[0].op == Phi)) return lb[to.id];
 		flush();
 		var e = new LBlock(f.blocks.length);
-		e.cold = lb[to.id].cold;
+		e.cold = lb[to.id].cold || cur.cold; // (run only on its way: cold as either end)
+		e.loopDepth = lb[to.id].loopDepth;
 		f.blocks.push(e);
+		edgeBlocks.push(e);
+		edgeFrom.push(cur);
 		var saved = cur;
 		cur = e;
 		phiCopies(b, to);

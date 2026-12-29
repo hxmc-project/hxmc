@@ -89,7 +89,7 @@ class Variant {
 	public var blobOff:Int = 0;
 	public var deps:haxe.ds.Vector<StoredDep>;
 	// the class fields its typing marked as maybe used through a structure
-	// (CfMaybeUsed, which DCE reads): role|module|class|kind|field
+	// (CfStructurallyUsed, which DCE reads): role|module|class|kind|field
 	public var marks:Array<String> = [];
 	// the macro classes whose static variables the macros run in its typing
 	// used (state kept between macro calls, for other modules' macros too):
@@ -151,7 +151,7 @@ class StoreIndex {
 }
 
 class ModuleStore {
-	public static inline var MAGIC = "hxmc-modules 16";
+	public static inline var MAGIC = "hxmc-modules 17";
 
 	public static final chunkKinds:Array<ChunkKind> = [
 		STR, DOC, MDF, MTF, IMP, CLR, ENR, ABR, TDR, OFR, OFD, OBD, CLD, END, ABD, TDD, EOT, EFR, CFR, CFD, EFD, AFD, EOF, EXD, EOM

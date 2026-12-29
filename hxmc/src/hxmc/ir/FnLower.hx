@@ -37,6 +37,9 @@ class FnLower {
 	// struct values in this frame that nothing else holds (a call's result, a
 	// copy): whoever takes one keeps it as its own memory
 	var freshSlots = new Map<Local, Bool>();
+	// the typer's temporaries of a compound assignment to a struct's
+	// field (`var fh = s[i]; fh.f += v`): the place itself, not a copy
+	var places = new Map<Int, {addr:() -> Ex, heap:Bool}>();
 	var curExpr:Null<TExpr> = null; // (the expression being lowered: errors)
 	var structCtor = false; // (lowering a struct's constructor)
 	var out:Array<Stmt> = []; // (the statements of the block being lowered)
@@ -102,7 +105,7 @@ class FnLower {
 	function erase(t:Ty):Ty
 		return switch t {
 			case TRef(RTag): TRef(RAny);
-			case TRef(RClos(s)) if (s.key.indexOf("t") >= 0): TRef(RClos(l.sig([for (a in s.args) erase(a)], erase(s.ret))));
+			case TRef(RClos(s)) if (Program.sigLetters(s.key).indexOf("t") >= 0): TRef(RClos(l.sig([for (a in s.args) erase(a)], erase(s.ret))));
 			case _: t;
 		}
 
@@ -252,6 +255,7 @@ class FnLower {
 			switch cf.cfKind {
 				case Var(_) if (cf.cfExpr != null):
 					var g = l.staticVar(c, cf);
+					l.initializedGlobal(g, fi);
 					var t = l.globalTy(g);
 					var sc = structOf(cf.cfType);
 					if (sc != null) {
@@ -326,7 +330,7 @@ class FnLower {
 			}
 		}
 		var xs = Vector.fromArrayCopy(args);
-		var call = dispatch != null ? ECallDispatch(dispatch.sel, dispatch.sig, xs) : ECall(f, xs);
+		var call = dispatch != null ? l.dispatch(dispatch.sel, dispatch.sig, xs, dispatch.cls) : ECall(f, xs);
 		var ret = f != null ? f.ret : dispatch.sig.ret;
 		if (fi.sret) {
 			// (the closure's result address is the function's: its last argument)
@@ -1150,7 +1154,7 @@ class FnLower {
 	function outOfBounds(a:Ex, i:Ex, p:core.Globals.Pos):Ex {
 		var d = fi.display != null ? fi.display : fi.name;
 		var dot = d.lastIndexOf(".");
-		var file = EStr(p.pfile), line = EInt(CInterop.lineOf(p.pfile, p.pmin)), cls = EStr(dot < 0 ? "" : d.substr(0, dot)), name = EStr(d.substr(dot + 1));
+		var file = EStr(Lower.shown(p.pfile)), line = EInt(CInterop.lineOf(p.pfile, p.pmin)), cls = EStr(dot < 0 ? "" : d.substr(0, dot)), name = EStr(d.substr(dot + 1));
 		return ECallHost("hx_narray_oob", vector(i, ECallHost("hxmc_narray_length", vector(a), TI32), file, line, cls, name), TRef(RAny));
 	}
 
@@ -1381,6 +1385,12 @@ class FnLower {
 					// a struct local: its memory in the frame, a copy of the
 					// value (or the value itself, a temporary of this frame)
 					if (isBoxed(v)) cfail('the struct local ' + v.vName + ' is captured by a closure and assigned: not supported (a class instead)', e);
+					// (Haxe's analyzer often folds it back into the assignment,
+					// but not always, and not when it is off)
+					if (init != null && v.vKind.match(VGenerated) && v.vName == "fh") {
+						places.set(v.vId, placeOf(init, true));
+						return;
+					}
 					var s = if (init != null) structOwn(init, sc) else {
 						var s = newSlot(structTy(sc), false);
 						zeroStruct(ELocal(s), sc);
@@ -1393,7 +1403,16 @@ class FnLower {
 					return;
 				}
 				var t = ty(v.vType);
-				if (isBoxed(v)) {
+				if (isBoxed(v) && init != null && Boxing.mentions(init, v)) {
+					// a closure in its own initializer captures it (Haxe's analyzer
+					// makes `var f = function() f()` of `var f; f = function() f()`):
+					// the box first, the closure's value stored in it after
+					var b = declare(v, init);
+					out.push(SSet(b, newBox(t, nullOf(t))));
+					var x:Ex = ELocal(asLocal(coerce(value(init), tyOf(init), t), t));
+					if (t == TId) objcRetain(x);
+					out.push(SBoxSet(t, ELocal(b), x));
+				} else if (isBoxed(v)) {
 					var x = init != null ? coerce(value(init), tyOf(init), t) : nullOf(t);
 					var b = declare(v, init);
 					out.push(SSet(b, newBox(t, x)));
@@ -1713,7 +1732,7 @@ class FnLower {
 		for (ci in 0...sw.switchCases.length)
 			for (p in sw.switchCases[ci].casePatterns) {
 				var h = switch strip(p).eexpr {
-					case TConst(TString(v)): strHash(v);
+					case TConst(TString(v)): strHash(Lower.shown(v));
 					case _: throw "unreachable";
 				}
 				var g = groups.get(h);
@@ -1874,7 +1893,7 @@ class FnLower {
 				var v = Std.parseFloat(StringTools.replace(f, "_", ""));
 				tyOf(e) == TF64 ? EF64(v) : coerce(EF64(v), TF64, tyOf(e));
 			case TConst(TBool(b)): coerce(EInt(b ? 1 : 0), TBool, tyOf(e));
-			case TConst(TString(s)): EStr(s);
+			case TConst(TString(s)): EStr(Lower.shown(s));
 			case TConst(TNull): nullOf(tyOf(e));
 			case TConst(TThis):
 				if (thisLocal == null) fail("this outside a method", e);
@@ -1882,6 +1901,14 @@ class FnLower {
 			case TConst(TSuper):
 				if (thisLocal == null) fail("super outside a method", e);
 				ELocal(thisLocal);
+			case TLocal(v) if (places.exists(v.vId)):
+				var p = places.get(v.vId);
+				var sc = structOf(v.vType);
+				// (in an object, which may move: a copy)
+				if (!p.heap) return coerce(ELocal(asLocal(p.addr(), structTy(sc))), structTy(sc), tyOf(e));
+				var s = newSlot(structTy(sc), true);
+				copyStruct(ELocal(s), p.addr(), sc);
+				coerce(ELocal(s), structTy(sc), tyOf(e));
 			case TLocal(v):
 				if (appends.exists(v.vId)) flushAppend(v);
 				var lo = local(v, e);
@@ -1902,6 +1929,15 @@ class FnLower {
 					var r = newLocal("cast", TRef(RAny));
 					out.push(SSet(r, ELocal(lo)));
 					out.push(SIf(ENot(EInstOf(ci, ELocal(lo))), vector(SSet(r, ECallHost("hx_cast", vector(ELocal(lo), EType(TRClass(ci))), TRef(RAny)))), vector()));
+					return coerce(ELocal(r), TRef(RAny), tyOf(e));
+				}
+				var b = basicOf(mt);
+				if (b != null) {
+					// of a basic type: hx_is inline (MirBuild.isBasic), hx_cast when it fails
+					var lo = asLocal(x, TRef(RAny));
+					var r = newLocal("cast", TRef(RAny));
+					out.push(SSet(r, ELocal(lo)));
+					out.push(SIf(ENot(ECallHost("hx_is", vector(ELocal(lo), EType(b)), TBool)), vector(SSet(r, ECallHost("hx_cast", vector(ELocal(lo), EType(b)), TRef(RAny)))), vector()));
 					return coerce(ELocal(r), TRef(RAny), tyOf(e));
 				}
 				var c = temp(TRef(RAny), ECallHost("hx_cast", vector(x, EType(typeRef(mt))), TRef(RAny)));
@@ -2997,6 +3033,7 @@ class FnLower {
 					var n = Lower.metaArg(core.Meta.getOpt(Native, cf.cfMeta));
 					name = n != null ? n : cf.cfName;
 				}
+				if (name == "hxmc_Platform_atLeast") return available(cargs, e, rt);
 				// (hxmc.Platform: the target's constants, Mem's intrinsics under their own names)
 				if (StringTools.startsWith(name, "hxmc_Platform_")) name = "hxmc_unsafe_Mem_" + (cf.cfName == "apple" ? "platform" : cf.cfName);
 				if (StringTools.startsWith(name, SIMD_PREFIX)) return simdCall(name, s, cargs, e);
@@ -3101,7 +3138,8 @@ class FnLower {
 					case TRef(RClos(s)): s;
 					case _: null;
 				};
-				if (hasStruct(s)) structFail('a struct value passed to or returned by a dynamic method of an interface: not supported');
+				// (a struct among the arguments or the result: the field read, then called, as below)
+				if (hasStruct(s)) return callValue(f, cargs, e);
 				var o = asLocal(value(obj), tyOf(obj));
 				var xs = args(cargs, s.args, null);
 				return coerceRhs(anonCall(cf.cfName, s, ELocal(o), xs), s.ret, rt);
@@ -3162,10 +3200,10 @@ class FnLower {
 					if (sig.ret.match(TStruct(_))) {
 						// (a struct result: the address of a slot here, last)
 						var s = newSlot(sig.ret, true);
-						out.push(SExpr(ECallDispatch(l.selector(cf.cfName, sig), sig, VectorTools.cons(o, xs).snoc(ELocal(s)))));
+						out.push(SExpr(l.dispatch(l.selector(cf.cfName, sig), sig, VectorTools.cons(o, xs).snoc(ELocal(s)), c)));
 						return coerce(ELocal(s), sig.ret, rt);
 					}
-					return coerceRhs(ECallDispatch(l.selector(cf.cfName, sig), sig, VectorTools.cons(o, xs)), d.ret, rt);
+					return coerceRhs(l.dispatch(l.selector(cf.cfName, sig), sig, VectorTools.cons(o, xs), c), d.ret, rt);
 				}
 				var impl = l.lookupMethod(c, cf.cfName);
 				if (impl == null) fail("no implementation of " + cf.cfName, e);
@@ -3183,7 +3221,10 @@ class FnLower {
 					case TRef(RClos(s)): s;
 					case _: null;
 				};
-				if (hasStruct(s)) structFail('a struct value passed to or returned by a function of a structural type: not supported (an interface or a class)');
+				// (a struct among the arguments or the result: the field read, a
+				// closure or the class's bound method, then called; the slow path
+				// boxes what it passes, hx_anon_call_slow_r)
+				if (hasStruct(s)) return callValue(f, cargs, e);
 				var o = asLocal(value(obj), tyOf(obj));
 				var xs = args(cargs, s.args, null);
 				return coerceRhs(anonCall(cf.cfName, s, ELocal(o), xs), s.ret, rt);
@@ -3404,6 +3445,18 @@ class FnLower {
 				out.push(SSet(r, ENull(TRef(RAny))));
 				out.push(SIf(EInstOf(ci, x), vector(SSet(r, x)), vector()));
 				coerce(ELocal(r), TRef(RAny), tyOf(e));
+			case "Std_isOfType" if (cargs.length == 2 && basicType(cargs[1]) != null && !Ir.isWord(tyOf(cargs[0]))):
+				// Std.isOfType(v, T) of a basic type (basicRange): hx_is, which
+				// MirBuild expands inline, not Std_isOfType's call
+				var x = coerce(value(cargs[0]), tyOf(cargs[0]), TRef(RAny));
+				coerce(ECallHost("hx_is", vector(x, EType(basicType(cargs[1]))), TBool), TBool, tyOf(e));
+			case "Std_downcast" if (cargs.length == 2 && basicType(cargs[1]) != null):
+				var t = basicType(cargs[1]);
+				var x = ELocal(asLocal(coerce(value(cargs[0]), tyOf(cargs[0]), TRef(RAny)), TRef(RAny)));
+				var r = newLocal("down", TRef(RAny));
+				out.push(SSet(r, ENull(TRef(RAny))));
+				out.push(SIf(ECallHost("hx_is", vector(x, EType(t)), TBool), vector(SSet(r, x)), vector()));
+				coerce(ELocal(r), TRef(RAny), tyOf(e));
 			case "Std_isOfType" if (cargs.length == 2 && typeObjectKind(cargs[1]) >= 0):
 				// Std.isOfType(v, Class), (v, Enum): whether v is a type object of a
 				// class or of an enum (hx_is_typeobj; hx_is knows no such type)
@@ -3500,6 +3553,38 @@ class FnLower {
 		if (!Lower.classSpans) return null;
 		return switch mt {
 			case TClassDecl(c) if (!c.hasClassFlag(CExtern) && !c.hasClassFlag(CInterface) && !c.clKind.match(KTypeParameter(_)) && !ObjC.isMode(c)): classOrBox(c);
+			case _: null;
+		}
+	}
+
+	// the basic type the type expression x names (basicRange), or null
+	function basicType(x:TExpr):Null<TypeRef> {
+		return switch strip(x).eexpr {
+			case TTypeExpr(mt): basicOf(mt);
+			case _: null;
+		}
+	}
+
+	function basicOf(mt:ModuleType):Null<TypeRef> {
+		var t = switch mt {
+			case TClassDecl(c) if (c.hasClassFlag(CExtern) && !ObjC.isMode(c)): TRBuiltin(Lower.nativeName(c));
+			case TAbstractDecl(a): TRBuiltin(Lower.ident(a.aPath.pack, a.aPath.name));
+			case _: null;
+		}
+		return t != null && basicRange(t) != null ? t : null;
+	}
+
+	// the type indices hx_is (Dyn.isOf) accepts for a basic type, first and
+	// last (MirBuild.isBasic tests them inline; an Int's test also takes a
+	// whole Float's box, by the runtime); null for another type
+	public static function basicRange(t:TypeRef):Null<Array<Int>> {
+		return switch t {
+			case TRBuiltin("Int"): [hxmc.Abi.T_BOXINT, hxmc.Abi.T_BOXINT];
+			case TRBuiltin("Float"): [hxmc.Abi.T_BOXINT, hxmc.Abi.T_BOXFLOAT];
+			case TRBuiltin("Bool"): [hxmc.Abi.T_BOXBOOL, hxmc.Abi.T_BOXBOOL];
+			case TRBuiltin("Array"): [hxmc.Abi.T_ARRAY, hxmc.Abi.T_ARRAY];
+			case TRBuiltin("Date"): [hxmc.Abi.T_DATE, hxmc.Abi.T_DATE];
+			case TRBuiltin("String"): [hxmc.Abi.T_STRING, hxmc.Abi.T_STRING1];
 			case _: null;
 		}
 	}
@@ -3759,7 +3844,7 @@ class FnLower {
 
 	// (errors) where e is, and the function
 	function spanWhere(e:TExpr):String
-		return where(e) + " (" + (fi.display != null ? fi.display : fi.name) + ")";
+		return Lower.shown(where(e)) + " (" + (fi.display != null ? fi.display : fi.name) + ")";
 
 	// a field this function may assign: not final, written as a plain variable
 	// (default, null) only in its class or, through this, a subclass
@@ -4140,6 +4225,19 @@ class FnLower {
 		}
 	}
 
+	// hxmc.Platform.supports (hxmc.Supports: Platform.atLeast): true
+	// where the target's platform is not listed or the deployment target has
+	// the version (a constant: the test folds), else the system's answer
+	// (hxmc.rt.OsVersion)
+	function available(cargs:Vector<TExpr>, e:TExpr, rt:Ty):Ex {
+		var p = Available.lowered();
+		var v = Available.test(cargs, p ?? "");
+		if (v < 0) fail("hxmc.Platform.atLeast: constant versions (Platform.supports)", e);
+		if (v <= Lower.targetMin) return coerceRhs(EInt(1), TBool, rt);
+		// (PLATFORM_MACOS, PLATFORM_IOS: Mac Catalyst's versions are iOS's)
+		return coerceRhs(ECallHost("rt_os_at_least", vector(EInt(p == "macos" ? 1 : 2), EInt(v)), TBool), TBool, rt);
+	}
+
 	// a call of a C function declared by an extern (CInterop.declare): the
 	// arguments converted to their C types' representations; MirBuild applies
 	// the ABI (narrow and float32 values) and the safe region
@@ -4157,12 +4255,16 @@ class FnLower {
 		// rule), autoreleased at once, so it is borrowed as every result is
 		if (Lower.hasMeta(":hxmc.retained", cf.cfMeta)) {
 			if (t != TId) cfail('C function ${cf.cfName} is @:hxmc.retained but returns no object', e);
-			var r = CInterop.blockingCall(c, cf) && !fi.declBlocking && Lower.targetOs != 3 ? inRegion(xs, ats, xs -> ECallHost(sym, xs, t), t, t) : ECallHost(sym, xs, t);
+			var r = CInterop.blockingCall(c, cf) && !fi.declBlocking && Lower.targetOs != 3 ? inRegion(xs, ats, xs -> ECallHost(sym, xs, t), t, t)
+				: CInterop.REENTRANT.exists(sym) ? inRegion(xs, ats, xs -> ECallHost(sym, xs, t), t, t, true) : ECallHost(sym, xs, t);
 			return coerce(objcAutorelease(r), TId, tyOf(e));
 		}
 		// @:hxmc.blocking: the call in a safe region entered here
 		if (CInterop.blockingCall(c, cf) && !fi.declBlocking && Lower.targetOs != 3)
 			return inRegion(xs, ats, xs -> ECallHost(sym, xs, t), t, tyOf(e));
+		// @:hxmc.fast(gc): the thread marked around the call
+		if (CInterop.REENTRANT.exists(sym))
+			return inRegion(xs, ats, xs -> ECallHost(sym, xs, t), t, tyOf(e), true);
 		if (t.match(TStruct(_))) {
 			// (the result's slot in this frame, MirBuild.cStructRet)
 			var lo = newLocal("cr", t);
@@ -4181,7 +4283,8 @@ class FnLower {
 	// kernel's (spanCall), and a Bytes is lent only to a call that enters no
 	// safe region.
 	function typedCall(sym:String, c:TClass, cf:TClassField, s:core.TType.TSignature, p:CInterop.CPlan, cargs:Vector<TExpr>, e:TExpr):Ex {
-		var enters = CInterop.BLOCKING.exists(sym) || CInterop.blockingCall(c, cf) && !fi.declBlocking;
+		// (a call that may collect: no Bytes lent, @:hxmc.fast(gc)'s as a safe region's)
+		var enters = CInterop.BLOCKING.exists(sym) || CInterop.REENTRANT.exists(sym) || CInterop.blockingCall(c, cf) && !fi.declBlocking;
 		var a = typedArgs("C function", cf, s, p, cargs, e, enters);
 		var cx = a.cx, cts = a.cts, words = a.words;
 		// (as wide as the declarations agree on, CInterop.sameSig: an earlier
@@ -4207,6 +4310,8 @@ class FnLower {
 		var r:Ex;
 		if (CInterop.blockingCall(c, cf) && !fi.declBlocking && Lower.targetOs != 3)
 			r = inRegion(call, Vector.fromArrayCopy(cts), xs -> ECallHost(sym, xs, t), t, t);
+		else if (CInterop.REENTRANT.exists(sym))
+			r = inRegion(call, Vector.fromArrayCopy(cts), xs -> ECallHost(sym, xs, t), t, t, true);
 		else if (t == TVoid) {
 			out.push(SExpr(ECallHost(sym, call, t)));
 			r = EInt(0);
@@ -4610,7 +4715,7 @@ class FnLower {
 					case _: null;
 				}
 		];
-		var key = Com.declare(l, sig.args, sig.ret, Lower.hasMeta(":hxmc.fast", cf.cfMeta));
+		var key = Com.declare(l, sig.args, sig.ret, CInterop.methodFast("COM method", cf));
 		// (a direct BOOL: any int but zero is true)
 		var bool = retT == TBool;
 		var ct:Ty = mode == Com.DIRECT ? (sig.sretFirst ? TI64 : sig.ret == CVoid ? TVoid : bool ? TI32 : retT) : TI32;
@@ -5936,17 +6041,30 @@ class FnLower {
 	// its result kept in a local, and rt_blocking_restore with what enter
 	// returned (inside another region it stays: regions nest). No safe
 	// region on WebAssembly, which has one thread (the callers' test).
-	function inRegion(xs:Vector<Ex>, ats:Vector<Ty>, call:Vector<Ex>->Ex, t:Ty, to:Ty):Ex {
+	// reentrant: a @:hxmc.fast(gc) call (CInterop.REENTRANT) instead, in the
+	// running state, the thread marked around it for the callbacks that
+	// collect during it (Threads.reentryMark, called directly so that they
+	// are inlined: the mark found put back after, so such calls nest); no
+	// mark on WebAssembly, where a callback has no wrapper. The call is a GC
+	// point (GcPoints): the references live across it are in their slots.
+	function inRegion(xs:Vector<Ex>, ats:Vector<Ty>, call:Vector<Ex>->Ex, t:Ty, to:Ty, reentrant = false):Ex {
 		xs = Vector.fromArrayCopy([
 			for (i in 0...xs.length)
 				isConst(xs[i]) || xs[i].match(ELocal(_)) || ats[i].match(TStruct(_)) ? xs[i] : ELocal(asLocal(xs[i], ats[i]))
 		]);
-		var region = newLocal("region", TI32);
-		out.push(SSet(region, ECallHost("rt_blocking_enter", vector(), TI32)));
+		var mark = reentrant && Lower.targetOs != 3 ? l.hostImpl("rt_reentry_mark") : null;
+		var setMark = mark != null ? l.hostImpl("rt_reentry_set") : null;
+		var region = reentrant && setMark == null ? null : newLocal(reentrant ? "mark" : "region", TI32);
+		if (!reentrant) out.push(SSet(region, ECallHost("rt_blocking_enter", vector(), TI32)));
+		else if (region != null) {
+			out.push(SSet(region, ECall(mark, vector())));
+			out.push(SExpr(ECall(setMark, vector(EInt(1)))));
+		}
 		var lo = t == TVoid ? null : newLocal("cr", t);
 		out.push(lo == null ? SExpr(call(xs)) : SSet(lo, call(xs)));
 		if (lo != null && t.match(TStruct(_))) freshSlots.set(lo, true);
-		out.push(SExpr(ECallHost("rt_blocking_restore", vector(ELocal(region)), TVoid)));
+		if (!reentrant) out.push(SExpr(ECallHost("rt_blocking_restore", vector(ELocal(region)), TVoid)));
+		else if (region != null) out.push(SExpr(ECall(setMark, vector(ELocal(region)))));
 		return lo == null ? EInt(0) : coerce(ELocal(lo), t, to);
 	}
 
@@ -6074,6 +6192,8 @@ class FnLower {
 	// (write: for an assignment, which a copy out of a box cannot take)
 	function placeOf(e:TExpr, write = false):{addr:() -> Ex, heap:Bool} {
 		switch strip(e).eexpr {
+			case TLocal(v) if (places.exists(v.vId)):
+				return places.get(v.vId);
 			case TField(obj, FInstance(c, _, cf)) if (CInterop.isStruct(c)):
 				var base = placeOf(obj, write);
 				var off = CInterop.field(c, cf.cfName).off;
@@ -6324,7 +6444,12 @@ class Boxing {
 			switch e.eexpr {
 				case TVar(v, init):
 					declDepth.set(v.vId, depth);
-					if (init != null) walk(init);
+					if (init != null) {
+						walk(init);
+						// (captured by a closure in its own initializer: the closure
+						// is made before the local holds it, so it is assigned after)
+						if (captured.exists(v.vId)) assigned.set(v.vId, true);
+					}
 				case TLocal(v):
 					if (depth > 0) {
 						var d = declDepth.get(v.vId);
@@ -6366,6 +6491,20 @@ class Boxing {
 		for (id in captured.keys())
 			if (assigned.exists(id)) r.set(id, true);
 		return r;
+	}
+
+	// whether e reads or writes the local v
+	public static function mentions(e:TExpr, v:TVar):Bool {
+		var found = false;
+		function walk(e:TExpr) {
+			if (found) return;
+			switch e.eexpr {
+				case TLocal(w) if (w.vId == v.vId): found = true;
+				case _: core.Texpr.iter(walk, e);
+			}
+		}
+		walk(e);
+		return found;
 	}
 
 	// free variables of a closure literal; null stands for `this`

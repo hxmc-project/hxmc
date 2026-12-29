@@ -31,9 +31,13 @@ class TargetFlags {
 			// hxmc's std, warnings in the program's (-D hxmc.strict: errors)
 			hxmc.ir.RawCheck.seconds = 0;
 			if (keep != null) com.callbacks.addAfterTyping(types -> hxmc.ir.RawCheck.run(com, types));
+			// Apple's APIs newer than the deployment target only where guarded (the same)
+			hxmc.ir.AvailCheck.seconds = 0;
+			if (keep != null) com.callbacks.addAfterTyping(types -> hxmc.ir.AvailCheck.run(com, types));
 			if (com.platform.match(CustomTarget("hxmc"))) {
 				for (f in flags(core.Define.rawDefined(com.defines, "hxmc.target") ? core.Define.rawDefinedValue(com.defines, "hxmc.target") : null))
 					context.Common.rawDefine(com, f);
+				defineOs(com.defines);
 				// (-D hxmc.llvm-pgo=gen from its variable, Options: the runtime
 				// writes the profile on Linux, hxmc.rt.Pgo, so the typing needs it)
 				var pgo = Options.flag("hxmc.llvm-pgo");
@@ -45,11 +49,12 @@ class TargetFlags {
 		macros.eval.EvalJit.missingExternHook = evalExtern;
 	}
 
+	// (and an inlined constant's or function's @:hxmc.available: hxmc.ir.AvailCheck)
 	static function keepUnsafe(m:core.Ast.MetadataEntry):Bool
-		return core.Meta.metaEq(m.meta, core.MetaList.StrictMeta.Custom(":hxmc.unsafe"));
+		return core.Meta.metaEq(m.meta, core.MetaList.StrictMeta.Custom(":hxmc.unsafe")) || core.Meta.metaEq(m.meta, core.MetaList.StrictMeta.Custom(hxmc.ir.Available.META));
 
-	// The macro context's target is not the program's: hxmc.target and
-	// hxmc.libc are left out of its defines, as Haxe leaves the platforms'
+	// The macro context's target is not the program's: hxmc.target,
+	// hxmc.libc, hxmc.os and hxmc.arch are left out of its defines, as Haxe leaves the platforms'
 	// names out (Common.adaptDefinesToMacroContext). Macro code reads the
 	// program's through Context.definedValue. A module the macro context types
 	// sees what it sees in a native build that names no target: else
@@ -59,6 +64,27 @@ class TargetFlags {
 	static function macroDefines(defines:core.Define.DefineContext) {
 		core.Define.rawUndefine(defines, "hxmc.target");
 		core.Define.rawUndefine(defines, "hxmc.libc");
+		core.Define.rawUndefine(defines, "hxmc.os");
+		core.Define.rawUndefine(defines, "hxmc.arch");
+	}
+
+	// hxmc.os: linux (Android too), macos (iOS and Mac Catalyst too), windows
+	// or wasi, when the build names its target: the std's `#if` on it leaves
+	// another system's modules untyped, where a test of Platform.os() folds
+	// their uses away but still types them. hxmc.arch, the same way: x86_64,
+	// arm64 or wasm32, for code that is written for one processor (a program's
+	// own code generator, say). Without a named target (a program typed once
+	// for every native target, an HXB archive) and in the macro context
+	// (macroDefines; Mir macros' too) neither is defined, and code typed there
+	// types every system's and processor's branch, as before.
+	public static function defineOs(defines:core.Define.DefineContext) {
+		if (!core.Define.rawDefined(defines, "hxmc.target")) return;
+		var t = core.Define.rawDefinedValue(defines, "hxmc.target");
+		if (t != "1") {
+			var abi = Abi.get(t);
+			core.Define.rawDefineValue(defines, "hxmc.os", abi.os);
+			core.Define.rawDefineValue(defines, "hxmc.arch", abi.arch);
+		}
 	}
 
 	// hxmc's externs in the macro context on Eval: hxmc.unsafe's (Mem, LibC,

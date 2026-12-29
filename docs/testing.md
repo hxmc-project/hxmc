@@ -19,7 +19,7 @@ The fixpoint and crosshost must stay byte-identical.
 | Tier | What it runs |
 | --- | --- |
 | `make quick` | the tool, the x64 corpus, again with `RT_VERIFY=1` and `-D hxmc.verify-tags` ([hxmc.md](hxmc.md#values-of-type-parameters)), the wasm corpus under node, again with `RT_VERIFY=1`, a 64 KB nursery, an old space of 1 MB at first and `RT_MAX_MB=64` (its major collections compact: [hxmc.md](hxmc.md#memory)), the unit checks (`Units`; `CASES=` restricts the corpus) |
-| `make check` | quick, plus arm64 (qemu), x64 Windows (wine), a 16 KB nursery, legacy exception handling, the glibc mode, ThreadNatives x30, CompactParGc x10, CompactEnums x10 and HeaderEnums x10 (parallel collections of compact objects), crosshost on three cases, debug info, the native output (`NativeCheck` shared, jni, macho; uikit on a Mac with Xcode), the corpus in an iPhone simulator (macOS with Xcode's iOS runtime) and as Mac Catalyst (an arm64 Mac) (`PORT=1`: the port's self-compile) |
+| `make check` | quick, plus arm64 (qemu), x64 Windows (wine), a 16 KB nursery, legacy exception handling, the glibc mode, ThreadNatives x30, CompactParGc x10, ParGcStress x10, IncrementalGcLow x10 and ParGcStressLow x10 (the low-latency collector), CompactEnums x10 and HeaderEnums x10 (parallel collections of compact objects), crosshost on three cases, debug info, the native output (`NativeCheck` shared, jni, macho; uikit on a Mac with Xcode), the corpus in an iPhone simulator (macOS with Xcode's iOS runtime) and as Mac Catalyst (an arm64 Mac) (`PORT=1`: the port's self-compile) |
 
 ## The port against the reference
 
@@ -33,12 +33,12 @@ of each file.
 
 | Script | Lane | Compares | Result |
 | --- | --- | --- | --- |
-| `Conformance` | `hxb`, `macro`, `hxblib` | HXB archives of `conformance-cases.txt` (upstream's suites and the port's own cases), `conformance-macro-cases.txt`, `conformance-hxblib-cases.txt`; `--hxb-lib`, `--eval`, `--parallel N` modes; a case that `diverges` ([a divergence](porting.md#divergences-from-the-reference)) passes when the reference cannot read its archive back and the port can | 300 + 24 expected failures, 68/68, 8/8 |
+| `Conformance` | `hxb`, `macro`, `hxblib` | HXB archives of `conformance-cases.txt` (upstream's suites and the port's own cases), `conformance-macro-cases.txt`, `conformance-hxblib-cases.txt`; `--hxb-lib`, `--eval`, `--parallel N` modes; a case that `diverges` ([a divergence](porting.md#divergences-from-the-reference)) passes when the reference cannot read its archive back and the port can | 303 + 24 expected failures, 69/69, 8/8 |
 | `Display` | `display` | `--display` JSON-RPC requests from upstream's removed display suite | 679/679 |
-| `Server` | `server` | the compilation server: cases twice, edits and invalidation, stdin, `--cmd`, errors, an empty connection ([a divergence](porting.md#divergences-from-the-reference)), `--server-connect` | 674/674 |
+| `Server` | `server` | the compilation server: cases twice, edits and invalidation, stdin, `--cmd`, errors, an empty connection, `--server-connect` | 680/680 |
 | `ServerJsonRpc` | `jsonrpc` | the `server/*` methods, both cache modes | 107/107 |
 | `UpstreamTargets` | `targets` | upstream's unit suite compiled for js, lua, python, php, neko, hl, hl/c, cpp, cppia, jvm and flash by both, every output file | 12/12 identical |
-| `Interp` | `interp` | `--interp` runs of the case lists (not in CI) | 315/316 (`eval-eventLoop-compile` depends on thread timing) |
+| `Interp` | `interp` | `--interp` runs of the case lists (not in CI) | 319/320 (`eval-eventLoop-compile` depends on thread timing) |
 | `Haxelib` | `haxelib` | `-L` through lix's haxelib shim, batch and `--server` | 14/14 |
 | `LibResolution` | `libs` | hxmc's own `-lib` resolution against haxelib and lix's shims: repositories, versions, dependencies, every `resolveLibs` mode, errors | 130/130 |
 | `EvalDebugger` | `debugger` | scripted Eval debugger sessions (`SHARD=i/n`) | 6/6 |
@@ -55,20 +55,14 @@ context, null safety, misc, sys on Eval, threads, third-party projects)
 runs with the release binaries as `haxe` (`upstream-tests.yml`). No target
 runtime is installed: other targets' outputs are compared, not run.
 
-### Two exceptions to byte identity
+### The one exception to byte identity
 
-- **hl/c digest names** (`HlcNames.hx`). hl2c names some types after the
-  MD5 of a marshalled description that, for object prototypes, contains a
-  code pointer into the reference's own binary. The port writes a fixed
-  placeholder (`Hl2c.hx`). Where hl/c output is compared, the digest names
-  found on one side only are renamed on both sides in order of appearance;
-  every other byte must match.
-- **Printed floats**. The port's Math is musl's libm everywhere
-  (`LibM.hx`); the reference's is glibc's. They can differ by an ulp, which
-  arithmetic can widen. The fuzzer's output comparison
-  (`Runner.sameOutput`) accepts two printed floats at the same place when
-  they are at most 4 ulps apart (`Runner.MAX_ULPS`), finite and of the same
-  sign.
+**Printed floats**. The port's Math is musl's libm everywhere
+(`LibM.hx`); the reference's is glibc's. They can differ by an ulp, which
+arithmetic can widen. The fuzzer's output comparison
+(`Runner.sameOutput`) accepts two printed floats at the same place when
+they are at most 4 ulps apart (`Runner.MAX_ULPS`), finite and of the same
+sign.
 
 ### The fuzzer's exec lanes
 
@@ -85,7 +79,7 @@ each lane on the kept cases and 400 random programs.
 
 | Check | Make target | What |
 | --- | --- | --- |
-| `Corpus` | `quick`, `check` | the programs of `hxmc/test/cases/` and the frozen fuzzer programs, run with a 64 KB nursery and compared with golden files; `hxmc/test/reject`'s programs the compiler must reject (each `// expect: ` line part of the error) and `hxmc/test/warn`'s it must build with warnings (each `// warns: ` line part of them) |
+| `Corpus` | `quick`, `check` | the programs of `hxmc/test/cases/` and the frozen fuzzer programs, run with a 64 KB nursery and compared with golden files; `hxmc/test/reject`'s programs the compiler must reject (each `// expect: ` line part of the error) and `hxmc/test/warn`'s it must build with warnings (each `// warns: ` line part of them); `ObjCAvailable`, `warn/AvailWarn` and `reject/Avail*` cover [Availability](interop.md#availability): `@:hxmc.available` and `Platform.supports` |
 | `Crosshost` | `crosshost` | the tool as a WebAssembly module writes the same bytes as the native tool, for every target, itself included |
 | `HeaderCheck` | `native-check` (`NATIVE=header`) | the C declarations that name their headers (the std's typed bindings, `CBindings*`) against each of the seven targets' headers, compiled by zig as C++ assertions; `hxmc/test/header/BadLayout.hx` must fail ([interop.md](interop.md#checking-declarations-against-the-headers)) |
 | `PortableCheck` | `portable-check` | hxmc's spans on other targets ([interop.md](interop.md#spans-on-other-targets)): `SpanInflate` and `SpanPortable`, and hxmc.simd's scalar implementation ([plans/simd.md](plans/simd.md#the-scalar-implementation)): `SimdOps`, `SimdValues` and `SimdExamples`, built by the reference for Eval and JavaScript (node), print the corpus's golden output; `hxmc/test/portable`'s failed checks and compile errors |
@@ -98,10 +92,10 @@ each lane on the kept cases and 400 random programs.
 | `DebugCheck` | `check` | gdb or lldb on a `-debug` build: breakpoints, backtraces, the tables |
 | `SharedCheck` | `native-check` | shared libraries of the glibc mode loaded by an hxmc program; Android's `.so`, AndroidHello as `libmain.so` (its SONAME, `ANativeActivity_onCreate` exported) |
 | `JniCheck` | `native-check` | Java through JNI ([interop.md](interop.md#java-jni)): the corpus's JNI cases in the glibc mode (an embedded JVM), also with `RT_VERIFY=1`; `hxmc/test/jni/JniLib.hx` as a library `java` loads (`JNI_OnLoad`, its Haxe object called from Java's threads); both built for android-arm64 and android-x86_64 (run by helder's emulator jobs); a JDK, else the runs are skipped |
-| `MachOCheck` | `native-check` | IosHello as a plain iOS and Mac Catalyst executable and dylib: `LC_BUILD_VERSION`'s platform, minimum and SDK, a device's `LC_ENCRYPTION_INFO_64`, `LC_FUNCTION_STARTS`, `LC_DATA_IN_CODE`, the code signature (linker-signed, or binding `-D hxmc.codesign-*`'s files); UIKit's install name (ObjCUIKit) |
+| `MachOCheck` | `native-check` | IosHello as a plain iOS and Mac Catalyst executable and dylib: `LC_BUILD_VERSION`'s platform, minimum and SDK, a device's `LC_ENCRYPTION_INFO_64`, `LC_FUNCTION_STARTS`, `LC_DATA_IN_CODE`, `__unwind_info` (most functions compact, `__eh_frame` only the others' FDEs; ObjCUIKit's personality and LSDA entries; macOS's too), the code signature (linker-signed, or binding `-D hxmc.codesign-*`'s files); UIKit's install name (ObjCUIKit); macOS's minimum (`-D hxmc.macos-min-version`) and SDK, and the imports newer than it weak (`hxmc/test/macos/AvailWeak.hx`) |
 | `UIKitCheck` | `native-check` | UIKitHello, a UIKit app with its own `hxmc_ui_main`, in its bundle: run as a Mac Catalyst agent app and in the iOS simulator's iPhone and iPad (the delegate, the body after launch, the window key and sized); a Mac with Xcode |
 | `dev-console.mjs`, `server-verify.mjs` | `dev-check` | `hxmc dev` through edits and a compile error; a compilation server's builds byte-identical to fresh ones (on macOS, an Objective-C program's, run), a class a macro's callback defines and a build macro's persistent state in builds of two signatures (with an initializer or without, and after an error in a macro) among them, in memory, from HXB and connected (`--server-connect`: each answer arriving whole); the modules an edit compiles; two programs in turn under a cap of 1 MB (`hxmc.server-mb`: each build drops the other program's) |
-| `MirCheck` | `mir-check` | the Mir lane: the corpus run inside the compiler on the Mir interpreter (`Corpus --mir-run`), the macro cases with Mir macros against the reference (`Conformance --target-only`; Issue11631 uses Eval's `mbedtls`: `MirCheck.KNOWN`), Mir macros' compiled functions kept across builds (`MirCacheCheck`), their statics in the compilation server against the reference (`MirServerCheck`, not on Windows) |
+| `MirCheck` | `mir-check` | the Mir lane: the corpus run inside the compiler on the Mir interpreter (`Corpus --mir-run`), the macro cases with Mir macros against the reference (`Conformance --target-only`; Issue11631 uses Eval's `mbedtls`: `MirCheck.KNOWN`), Mir macros' compiled functions kept across builds (`MirCacheCheck`), `--interp`/`--run` on Mir each way it is chosen, with `Sys` as Eval's (`MirRunCheck`), their statics in the compilation server against the reference (`MirServerCheck`, not on Windows) |
 | `NativeCheck` | `native-check` | the native-output checks above as parts (`NATIVE=shared\|jni\|macho\|uikit\|header`; `elf <dir>`: `ElfCheck`, the glibc mode's executables with readelf), each skipping itself where it cannot run |
 
 **The corpus.** Golden files are frozen: a new case gets one with
@@ -167,7 +161,11 @@ tests are `TARGET` skips.
 
 `.github/workflows/build.yml` runs as parallel jobs, each waiting only for
 what it uses. **Gates** marks the jobs `publish-npm` and `release` wait for:
-a release is published only when all of them pass.
+a release is published only when all of them pass. One exception: a macOS
+job that no runner took (GitHub cancels it after about 15 minutes, "The job
+was not acquired by Runner", when macOS machines are short) does not stop
+the release. A macOS job that ran and failed, timed out or was cancelled
+still does (`.github/unacquired.sh`).
 
 | Job | Gates | What |
 | --- | --- | --- |
@@ -181,15 +179,15 @@ a release is published only when all of them pass.
 | `fuzz-exec` | yes | full runs only: the fuzzer's exec lanes; `PortableCheck` |
 | `upstream-suites` | yes | upstream's runtime suites, natively and on wasm32-wasi |
 | `conformance` | yes | the harnesses above on the release binary's Eval: `hxb macro hxblib haxelib unit`, `display server jsonrpc`, `targets` (with `Targets --strict` on self -> hl, neko: the reference still compiles the port's sources, the outputs identical); full runs only: the Eval debugger and the fuzzer's diff lanes |
-| `test` | yes | on each of the six machines: the release binary's smoke test (TLS handshake, libuv), lix, the corpus, the self-compile; then, on Linux x86-64 only, the Mir lane (`MirCheck`, as `make mir-check`) |
+| `test` | yes | on each of the six machines: the release binary's smoke test (TLS handshake, libuv), lix, the corpus (again with `RT_VERIFY=1`; then the low-latency collector's stress lanes, `IncrementalGcLow` and `ParGcStressLow` ten times each: `Check --only --repeat`), the self-compile; then, on Linux x86-64 only, the Mir lane (`MirCheck`, as `make mir-check`) |
 | `wasm` | yes | the corpus and the self-compile under node and wasmtime, also with legacy exception handling |
 | `npm-pack` | yes | the npm packages, built with the module cache off |
 | `npm` | yes | the seven packages installed from their tarballs in fresh projects on each machine (linux-x64 alone outside full runs): native at once through the platform package, js, `-lib` from lix, node_modules and haxelib, the platform package's compiler run directly without `HXMC_RT_DIR` (a build and a compilation server), `--ignore-scripts`; on linux-x64 a cross build for windows-x86_64 (first failing with the package to install, then with `@hxmc/win32-x64` installed with `--force`) and Android's message; lix with `dist/` on linux-x64, and on all six on full runs; the UIKit app on the Macs on full runs |
 | `site`, `playground` | yes | the website, and `make site-check` in Chromium, Firefox and WebKit |
 | `llvm` | no | the nightly and dispatches only: the corpus with the LLVM back end (`-D hxmc.llvm`) on linux-x86_64, linux-arm64 and macos-arm64 |
 | `upstream-tests` | no | the nightly and dispatches only: upstream's compiler-side suite (RunCi `macro`) and `IpcStress` |
-| `publish-npm` | | after every gate: the seven packages at one version (the six platform packages, then `@hxmc/cli`), names, versions and optional dependencies checked, with provenance through npm's trusted publishing; on `v*` tags as `latest`, from main as `<version>-nightly.<date>.<commit>` tagged `next` |
-| `release`, `pages` | | the nightly release or a tagged release; the website from main |
+| `publish-npm` | | after every gate: the eight packages at one version (the six platform packages, then `@hxmc/cli` and `@hxmc/source`), names, versions and dependencies checked, with provenance through npm's trusted publishing; on `v*` tags as `latest`, from main as `<version>-nightly.<date>.<commit>` tagged `next` and `latest`; a branch release as `<version>-<branch>.<date>.<commit>` tagged with the branch's name only. Each package's trusted publisher must allow npm dist-tag operations |
+| `release`, `pages` | | the nightly release, a tagged release or a branch release (the pre-release `branch-<branch>`, replaced by each new one); the website from main |
 
 **What runs when.** Main, tags, the nightly schedule (02:41 UTC) and
 dispatches run everything (full runs). On other branches a push leaves out
@@ -198,6 +196,17 @@ beyond linux-x64) and runs only what its changes since the last green
 commit need: only `*.md`, nothing; `site/`,
 `site` and `playground`; anything else, everything. A newer push to a
 branch cancels its run; runs on main, `hxmc` and tags always finish.
+
+**Branch releases.** A dispatch with `publish` on a branch other than main
+(Actions → build → Run workflow, or `gh workflow run build.yml --ref <branch>
+-f publish=true`) is a full run that publishes like main, under the branch's
+name: npm `<version>-<branch>.<date>.<commit>` with the dist-tag `<branch>`
+(`npm i @hxmc/cli@<branch>`; never `latest` or `next`), and the GitHub
+pre-release `branch-<branch>`. The name is lowercased with `-` for anything
+but letters and digits, and gets `branch-` in front when it would not start
+with a letter or would be `latest`, `next` or `nightly`. Pushes to the branch
+do not cancel it. `npm dist-tag rm @hxmc/cli <branch>` (for each package)
+removes the tag once the branch is done.
 
 ## Benchmarks
 

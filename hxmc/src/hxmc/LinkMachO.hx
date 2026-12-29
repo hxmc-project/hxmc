@@ -53,8 +53,16 @@ class LinkMachO extends LinkCore {
 	// SDK after 26's)
 	public static inline var IOS_MIN = 0x000F0000;
 	public static inline var IOS_SDK = 0x001A0000;
-	public var minos = IOS_MIN; // (iOS, Mac Catalyst: -D hxmc.ios-min-version, Options.iosMinos)
+	public var minos = IOS_MIN; // (-D hxmc.ios-min-version, -D hxmc.macos-min-version: Options.minos)
 	public var sdk = IOS_SDK; // (iOS, Mac Catalyst: -D hxmc.ios-sdk-version, Options.iosSdk)
+
+	// macOS's floor: 11.0 on arm64 (the first on Apple silicon), 10.15 on x86-64
+	public static function macosMin(arm:Bool):Int
+		return arm ? 0x000B0000 : 0x000A0F00;
+
+	// imports bound weakly (0 where the system lacks them): declarations newer
+	// than the deployment target (@:hxmc.available, CInterop.WEAK)
+	public var weak = new Map<String, Bool>();
 	// dyld's fixups as chains (LC_DYLD_CHAINED_FIXUPS, DYLD_CHAINED_PTR_64,
 	// and LC_DYLD_EXPORTS_TRIE) instead of the rebase and bind opcodes of
 	// LC_DYLD_INFO_ONLY: an iPhone's by default (ld64's and lld's for iOS
@@ -178,10 +186,11 @@ class LinkMachO extends LinkCore {
 		var importOrder:Array<String> = [];
 		function imported(s:Symbol):Bool {
 			if (target(s) != null) return false;
+			var w = s.weak || weak.exists(s.name);
 			if (!importWeak.exists(s.name)) {
-				importWeak.set(s.name, s.weak);
+				importWeak.set(s.name, w);
 				importOrder.push(s.name);
-			} else if (!s.weak) importWeak.set(s.name, false);
+			} else if (!w) importWeak.set(s.name, false);
 			return true;
 		}
 		// the template-start descriptor (hxmc_tls_start), and the first
@@ -209,6 +218,21 @@ class LinkMachO extends LinkCore {
 				base.relocs.push(new Reloc(4, RA64AddLo12, extra.sym("hxmc_tls_start"), 0));
 				base.buf.u32(0xF9400010); // ldr x16, [x0]
 				base.buf.u32(0xD61F0200); // br x16
+				// hxmc_tls_slow: slow path of a64.Emit's inline TLSBASE; saves x0 and
+				// lr, calls the TLV thunk, returns the block in x16 (preserves all
+				// other allocatable registers)
+				var slowAt = base.buf.len;
+				base.buf.u32(0xA9BF7BE0); // stp x0, x30, [sp, #-16]!
+				base.relocs.push(new Reloc(base.buf.len, RA64AdrPage21, extra.sym("hxmc_tls_start"), 0));
+				base.buf.u32(0x90000000); // adrp x0, hxmc_tls_start
+				base.relocs.push(new Reloc(base.buf.len, RA64AddLo12, extra.sym("hxmc_tls_start"), 0));
+				base.buf.u32(0x91000000); // add x0, x0, :lo12:hxmc_tls_start
+				base.buf.u32(0xF9400010); // ldr x16, [x0]
+				base.buf.u32(0xD63F0200); // blr x16
+				base.buf.u32(0xAA0003F0); // mov x16, x0
+				base.buf.u32(0xA8C17BE0); // ldp x0, x30, [sp], #16
+				base.buf.u32(0xD65F03C0); // ret
+				extra.define("hxmc_tls_slow", base, slowAt, base.buf.len - slowAt);
 			} else {
 				for (b in [0x48, 0x8D, 0x3D, 0, 0, 0, 0]) // lea rdi, [rip + hxmc_tls_start]
 					base.buf.u8(b);
@@ -217,7 +241,7 @@ class LinkMachO extends LinkCore {
 				base.buf.u8(0x27);
 			}
 			extra.sections.push(base);
-			extra.define("hxmc_tls_base", base, 0, base.buf.len);
+			extra.define("hxmc_tls_base", base, 0, arm ? 16 : base.buf.len);
 		}
 		var stubs = new Section("__TEXT,__stubs", Text, 16);
 		got = new Section("__DATA,__got", Data, 8);
@@ -236,6 +260,7 @@ class LinkMachO extends LinkCore {
 		if (tls.length > 0) {
 			globals.set("hxmc_tls_start", extra.sym("hxmc_tls_start"));
 			globals.set("hxmc_tls_base", extra.sym("hxmc_tls_base"));
+			if (arm) globals.set("hxmc_tls_slow", extra.sym("hxmc_tls_slow"));
 		}
 		// slots (gotKey) and stubs
 		var stubOf = new Map<String, Int>();
@@ -317,9 +342,19 @@ class LinkMachO extends LinkCore {
 		}
 		// the unwind tables (the system's unwinder and lldb find __eh_frame by name)
 		// (Unwind.NONE: an LLVM function without unwind information)
+		// (a compact unwind encoding where one describes the function, else
+		// an FDE: Unwind.compact)
 		var recs = [for (o in objs) for (r in o.funcs) if (r.sym.section != null && isLive(r.sym.section) && !Unwind.none(r.ops)) r];
-		var frame = recs.length > 0 ? Unwind.ehFrame(recs, arm, "__TEXT,__eh_frame", personality, landing) : null;
+		var encs = [for (r in recs) Unwind.compact(r.ops, arm)];
+		var cfi = [for (k in 0...recs.length) if (encs[k] == 0) recs[k]];
+		var frame = cfi.length > 0 ? Unwind.ehFrame(cfi, arm, "__TEXT,__eh_frame", personality, landing) : null;
 		var eh = frame?.sec;
+		// (the personality of compact entries: a pointer to it, a slot)
+		var compactP = false;
+		if (personality != null)
+			for (k in 0...recs.length)
+				if (encs[k] != 0 && !Unwind.passes(recs[k].ops)) compactP = true;
+		if (compactP) slot(personality);
 		addr.set(header, 0);
 		// (an iPhone's: __text from the first page after the header's, the
 		// pages LC_ENCRYPTION_INFO_64 names, as ld64 lays them out)
@@ -337,20 +372,37 @@ class LinkMachO extends LinkCore {
 		var oEh = group(eh != null ? [eh] : []);
 		// __unwind_info (Unwind.unwindInfo), as ld64 and lld write it beside
 		// __eh_frame: each function's entry (the code's symbols, the import
-		// stubs), naming its FDE, and the end of the code
+		// stubs: none), its compact encoding (with the personality and the
+		// language-specific data where it has them) or DWARF mode naming its
+		// FDE, and the end of the code
 		var unwind:Null<Buf> = null, oUnwind = {start: pos, end: pos};
-		if (frame != null) {
-			var fdeAt = new Map<Int, Int>();
-			for (k in 0...recs.length)
-				fdeAt.set(addr.get(recs[k].sym.section) + recs[k].sym.offset, frame.fdes[k]);
+		if (recs.length > 0) {
+			var dwarfMode = arm ? 0x03000000 : 0x04000000;
+			var lsda = landing != null ? addr.get(landing.section) + landing.offset : -1;
+			var encAt = new Map<Int, Int>();
+			var j = 0;
+			for (k in 0...recs.length) {
+				var e = encs[k];
+				if (e == 0) {
+					var fde = frame.fdes[j++];
+					if (fde >= 0x1000000) throw "hxmc: link: __eh_frame over 16 MB (an FDE beyond compact unwind's reach)";
+					e = dwarfMode | fde;
+				} else if (compactP && !Unwind.passes(recs[k].ops)) e |= Unwind.COMPACT_PERSONALITY | Unwind.COMPACT_LSDA;
+				encAt.set(addr.get(recs[k].sym.section) + recs[k].sym.offset, e);
+			}
 			var starts = new Map<Int, Bool>();
 			codeSymbols(s -> starts.set(addr.get(s.section) + s.offset, true));
-			for (a in fdeAt.keys())
+			for (a in encAt.keys())
 				starts.set(a, true);
 			if (stubs.size() > 0) starts.set(addr.get(stubs), true);
 			var list = [for (a in starts.keys()) a];
 			list.sort((a, b) -> a - b);
-			unwind = Unwind.unwindInfo([for (a in list) {start: a, fde: fdeAt.exists(a) ? fdeAt.get(a) : -1}], addr.get(stubs) + stubs.size(), arm);
+			unwind = Unwind.unwindInfo([
+				for (a in list) {
+					var e = encAt.exists(a) ? encAt.get(a) : 0;
+					{start: a, enc: e, lsda: e & Unwind.COMPACT_LSDA != 0 ? lsda : 0};
+				}
+			], addr.get(stubs) + stubs.size(), compactP ? 0 : -1);
 			pos = LinkCore.align(pos, 4);
 			oUnwind = {start: pos, end: pos + unwind.len};
 			pos = oUnwind.end;
@@ -378,6 +430,7 @@ class LinkMachO extends LinkCore {
 		if (dataEnd == dataStart) dataEnd += PAGE;
 		var stubAddr = addr.get(stubs);
 		var gotAddr = addr.get(got);
+		if (compactP) unwind.set32(unwind.get32(12), this.gotAddr(personality));
 		symAddr = function(s:Symbol):Int {
 			var t = target(s);
 			if (t == null) {
@@ -778,19 +831,22 @@ class LinkMachO extends LinkCore {
 		h.u32(24);
 		var uuidAt = h.len;
 		h.zeros(16);
-		// build version: macOS, minimum 11.0 (arm64) / 10.15 (x86-64); iOS,
-		// its simulator and Mac Catalyst (abi.platform), minimum IOS_MIN,
-		// built against sdk (IOS_SDK: what UIKit's linked-on-or-after behaviours
+		// build version: macOS, minimum 11.0 (arm64) / 10.15 (x86-64) or
+		// -D hxmc.macos-min-version's, built against the same SDK, 11.0 at
+		// least (to a program of an older SDK, macOS says it is 10.16, also
+		// dyld's _availability_version_check: hxmc.Platform.supports); iOS,
+		// its simulator and Mac Catalyst (abi.platform), minimum IOS_MIN or
+		// -D hxmc.ios-min-version's, built against sdk (IOS_SDK: what UIKit's
+		// linked-on-or-after behaviours
 		// go by; Catalyst's versions are iOS's, as clang's -target
 		// <arch>-apple-ios<v>-macabi writes them)
 		ncmds++;
-		var minos = abi.uikit() ? this.minos : arm ? 0x000B0000 : 0x000A0F00;
 		h.u32(0x32);
 		h.u32(32);
 		// PLATFORM_IOS, PLATFORM_IOSSIMULATOR, PLATFORM_MACCATALYST, PLATFORM_MACOS
 		h.u32(abi.platform == "ios" ? 2 : abi.platform == "ios-simulator" ? 7 : abi.platform == "maccatalyst" ? 6 : 1);
 		h.u32(minos);
-		h.u32(abi.uikit() ? sdk : minos); // sdk
+		h.u32(abi.uikit() ? sdk : minos < 0x000B0000 ? 0x000B0000 : minos); // sdk
 		h.u32(1);
 		h.u32(3); // TOOL_LD
 		h.u32(0x00010000);

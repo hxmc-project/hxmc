@@ -39,6 +39,7 @@ lists the ones marked with *.
 | `-D hxmc.target=<target>` | the target (above) |
 | `-D hxmc.libc=glibc` | Linux: link dynamically against glibc, so the program can import shared libraries (`@:hxmc.lib("libGL.so.1")`) and `dlopen` them |
 | `-D hxmc.shared` | a shared library: Linux in the glibc mode, a dylib on macOS, iOS and Mac Catalyst, a DLL on Windows; Android's output always is one |
+| `-D hxmc.macos-min-version=<x.y>` | macOS: the oldest version the output runs on (11.0 on arm64, 10.15 on x86-64, the floors), its `LC_BUILD_VERSION`'s minimum; `-D hxmc.ios-min-version` is iOS's and Mac Catalyst's (15.0). Newer APIs need a guard, `Platform.supports(view.method)` ([Availability](interop.md#availability)) |
 | `-D hxmc.exports=<names>` | the `@:hxmc.export` functions a shared library exports |
 | `-D hxmc.dll-base=<hex>` | Windows: a DLL's preferred base address |
 | `-D hxmc.output=<path>` | the output path, instead of `--custom-target`'s |
@@ -49,9 +50,11 @@ lists the ones marked with *.
 | `-D hxmc.lines` | DWARF lines only |
 | `-D hxmc.no-stacks` | no call stacks: `haxe.CallStack` and exception stacks are empty |
 | `-D hxmc.stacks` | call stacks in every program, so an uncaught exception prints its frames |
+| `-D hxmc.paths=<dir>=<label>,...` | the program's strings name the sources under each dir by its label (`<project>/app.hx`): a position's file in a check's error or the call stacks, and any string a macro made of one. A program published (a web build) shows no one where it was built. The longest dir wins; a relative dir is the working directory's. Macros still see the real paths |
 | `-D hxmc.frame-pointers=0` | x86-64: no frame pointers (arm64 always keeps them) |
+| `-D hxmc.pac=0` | arm64 on Linux, Android and Windows: no signed return addresses in the functions whose frame C or raw memory writes reach ([Return addresses](hxmc.md#return-addresses)) |
 | `-D hxmc.checked` * | diagnostic build: enable NativeArray bounds, null, span and tagged-reference checks and disable Mir optimizations, including check elimination. Overrides the individual check switches. Raw operations in unsafe code remain unsafe. |
-| `-D hxmc.strict` | raw memory outside `@:hxmc.unsafe` code is an error in the program's own code, not a warning (hxmc's std: always) ([Unsafe code](interop.md#unsafe-code)) |
+| `-D hxmc.strict` | raw memory outside `@:hxmc.unsafe` code is an error in the program's own code, not a warning (hxmc's std: always) ([Unsafe code](interop.md#unsafe-code)); so is an unguarded API newer than the deployment target ([Availability](interop.md#availability)) |
 | `-D hxmc.null-checks=0\|1` * | test references against null before each access. Default: on for WebAssembly, off natively, where a fault handler throws instead ([Null access](#null-access)) |
 | `-D hxmc.native-array-outofbounds=throws\|silent` * | `haxe.ds.Vector` and `hxmc.NativeArray` accesses out of bounds: `throws` an `ArgumentException`, or `silent` (reads give the default value, writes do nothing). Default: not tested, the result is unspecified. `haxe.io.Bytes` tests every access whatever it says (docs/hxmc.md, "Bytes") |
 | `-D hxmc.wasm-eh=legacy` | wasm: legacy exception handling (Chrome 95+, Firefox 100+, Safari 15.2+) instead of `exnref` (Chrome 137+, Firefox 131+, Safari 18.4+) |
@@ -61,7 +64,8 @@ lists the ones marked with *.
 | `-D hxmc.no-module-cache` | no module cache for this build (also `HXMC_MODULE_CACHE=0`) |
 | `-D hxmc.no-cache=<packages>` | type these packages, modules or library directories in every build ([Macros and the cache](#macros-and-the-module-cache)) |
 | `-D hxmc.macros=mir` | experimental: run macros on hxmc's Mir interpreter instead of Eval ([Mir macros](#mir-macros)) |
-| `-D hxmc.run=mir` | experimental: run `--interp`/`--run` on the Mir interpreter |
+| `-D hxmc.run=mir` | experimental: run `--interp`/`--run` on the Mir interpreter, wherever they are written (the command line or an hxml file). `HXMC_RUN=mir` does the same and reaches compilers that a build starts itself; `-D hxmc.run=eval` overrides it. `Sys.programPath()` is the main file's path, as on Eval. Not in a compilation server |
+| `-D hxmc.markup-braces` | markup literals read the code in their braces as an expression, as JSX does, so `<x y={a < b} />` ends at its `/>`; for every file of the build, an unbalanced `{` in a literal's text is an error (`&lbrace;` instead). Stock Haxe and its tools (completion, formatters) still read such literals the stock way ([porting.md](porting.md#divergences-from-the-reference)) |
 
 The diagnostics are flags too ([the table](hxmc.md#flags-and-environment-variables));
 `-D hxmc.opt=0` turns the optimizer off.
@@ -315,6 +319,13 @@ this repository ([development.md](development.md)).
   ./node_modules/@hxmc/cli/dist`, or a `.haxerc` with
   `{"version": "./node_modules/@hxmc/cli/dist", "resolveLibs": "scoped"}`.
   lix's `haxe` shim then runs hxmc. CI checks this on Linux and macOS.
+- **lix, a build from npm**: this repository's lix (`tools/lix`, `make lix`)
+  installs a build from npm's registry itself, with no npm project and no
+  npm client: `lix install haxe hxmc` (the newest nightly, the same as
+  `hxmc-next`; any dist-tag works), `hxmc-a5a73c2` (a nightly's commit) or
+  `hxmc-0.1.0-nightly.20261125.a5a73c2`. `.haxerc` keeps the exact version.
+  Builds for `--custom-target hxmc` still go through the launcher, which
+  needs node.
 - **lix's npm package in the same project**: both packages declare a `haxe`
   bin, and npm links whichever comes last. Use lix's shim with the `dist/`
   version there.
@@ -420,6 +431,17 @@ cache watches what macros depend on:
   registry keeps working. Those of the std's classes (hxmc's std among
   them) are not, nor what a class's static initialisation does with its
   own.
+- `@:hxmc.memo` on a macro class says its static variables only cache
+  what its own code computes (a table decoded once, a parsed grammar, the
+  fields of a type it looked up), so they are not tracked as state between
+  modules. What it read while computing them (files, the environment,
+  defines, the types it looked up) counts for every module whose macros
+  use it, whichever module filled the cache first.
+- Init macros (`--macro`) run in every build. Their calls, the code they
+  run and what they read are part of every module's key, so changing any
+  of them types the program again. What they do (defines, class paths,
+  global metadata, callbacks such as `onAfterInitMacros`, the state they
+  leave in macro classes) needs no other declaration.
 
 Where that is not enough (a macro writes a file, or keeps state elsewhere):
 
@@ -431,9 +453,9 @@ Where that is not enough (a macro writes a file, or keeps state elsewhere):
 `HXMC_MODULE_CACHE_LOG=1` prints the reason, for example
 `Clock typed every build (macro called Date.now at src/Macros.hx:4)`.
 
-The cache is not used for display requests, the compilation server, builds
-with init macros (`--macro`), several compilations (`--next`), or HXB
-libraries and output, or by the WebAssembly compiler. The compilation
+The cache is not used for display requests, the compilation server,
+several compilations (`--next`), or HXB libraries and output, or by the
+WebAssembly compiler. The compilation
 server keeps upstream's behaviour.
 
 ### Mir macros
@@ -495,6 +517,49 @@ var ready = Poll.poll(sockets, [for (_ in sockets) Poll.IN], 1.0);
 var fds = [Poll.socketFd(a), Poll.socketFd(b)], events = [Poll.IN, Poll.IN], revents = [0, 0];
 while (Poll.wait(fds, events, revents, 2, -1) > 0) ...   // no allocation per call
 ```
+
+## Mapped files
+
+`hxmc.MappedFile.bytes(path):haxe.io.Bytes` returns a file's bytes like
+`sys.io.File.getBytes`, but the Bytes reads a memory mapping of the file
+instead of a copy in the heap. Only the pages the program reads become
+resident. Those pages are clean and backed by the file, so the system can
+drop them, and they count neither in `GcStats.liveBytes` nor in the
+process's footprint. This suits large files that are read in a few places,
+such as fonts (a font parser reads the table directory, `cmap`, `hmtx` and
+a few glyphs).
+
+```haxe
+var font = hxmc.MappedFile.bytes("/System/Library/Fonts/Apple Color Emoji.ttc");
+font.getUInt16(4);   // an ordinary Bytes: get, sub, getString, blit, ...
+```
+
+- **It is an ordinary Bytes.** Every access has the same range tests
+  (`OutsideBounds`), and other code needs no changes. `getData`, `sub`,
+  `compare` and `Bytes.ofData` work as usual.
+- **Writes stay in the program.** The mapping is private and copy-on-write
+  (`MAP_PRIVATE`; `FILE_MAP_COPY` on Windows). `set`, `blit` and `fill`
+  work, a written page becomes the program's own memory, and the file is
+  never written.
+- **It is never unmapped.** The mapping lasts as long as the program, so
+  map a file once and keep the Bytes. `getData()` hands out the storage
+  itself, and the collector does not follow pointers outside its heap, so
+  nothing can tell when the storage becomes unreachable.
+- **Do not truncate a mapped file**, nor a file while it is being mapped.
+  The Bytes keeps the length the file had when it was mapped. On Linux and
+  macOS, reading a page that is no longer in the file kills the program
+  (`SIGBUS`), and other changes to the file may show in pages the program
+  has not written. Windows refuses to truncate a mapped file. A mapped file
+  can be deleted on every system.
+- **Where it reads instead.** In some cases the file is read into the heap,
+  as `getBytes` does, and the result behaves the same: on wasm32-wasi
+  (no mmap), in macro code, in a program with compressed references
+  (`@:hxmc.compact`: their fields reach only addresses below 32 GB, and the
+  heap takes that range), for files under 64 KB (a mapping's pages are
+  never freed, a copy in the heap is) or of 2 GB or more, and for what is
+  not a regular file (pipes, `/proc`'s files).
+- **On Windows**, the view counts in the commit charge, not in the working
+  set.
 
 ## Debugging
 
@@ -573,6 +638,15 @@ Natively this costs nothing until it happens: the access faults and a
 fault handler turns the fault into a throw. A fault that is not a null
 access still kills the process. On WebAssembly each access is tested
 instead.
+
+### Maps and threads
+
+A map used by several threads at once, one of them writing, needs a lock
+(a `sys.thread.Mutex`), as on every target. Without one, hxmc's maps
+throw where the race happens: `"concurrent map writes"`, `"concurrent map
+read and map write"` or `"concurrent map access"`, as Go's maps fail.
+They catch most such races, not all, and never read or write outside their
+own arrays ([hxmc.md](hxmc.md#maps-and-threads)).
 
 ## Known limitations
 
