@@ -161,7 +161,11 @@ tests are `TARGET` skips.
 
 `.github/workflows/build.yml` runs as parallel jobs, each waiting only for
 what it uses. **Gates** marks the jobs `publish-npm` and `release` wait for:
-a release is published only when all of them pass.
+a release is published only when all of them pass. One exception: a macOS
+job that no runner took (GitHub cancels it after about 15 minutes, "The job
+was not acquired by Runner", when macOS machines are short) does not stop
+the release. A macOS job that ran and failed, timed out or was cancelled
+still does (`.github/unacquired.sh`).
 
 | Job | Gates | What |
 | --- | --- | --- |
@@ -182,8 +186,8 @@ a release is published only when all of them pass.
 | `site`, `playground` | yes | the website, and `make site-check` in Chromium, Firefox and WebKit |
 | `llvm` | no | the nightly and dispatches only: the corpus with the LLVM back end (`-D hxmc.llvm`) on linux-x86_64, linux-arm64 and macos-arm64 |
 | `upstream-tests` | no | the nightly and dispatches only: upstream's compiler-side suite (RunCi `macro`) and `IpcStress` |
-| `publish-npm` | | after every gate: the eight packages at one version (the six platform packages, then `@hxmc/cli` and `@hxmc/source`), names, versions and dependencies checked, with provenance through npm's trusted publishing; on `v*` tags as `latest`, from main as `<version>-nightly.<date>.<commit>` tagged `next` and `latest`. Each package's trusted publisher must allow npm dist-tag operations |
-| `release`, `pages` | | the nightly release or a tagged release; the website from main |
+| `publish-npm` | | after every gate: the eight packages at one version (the six platform packages, then `@hxmc/cli` and `@hxmc/source`), names, versions and dependencies checked, with provenance through npm's trusted publishing; on `v*` tags as `latest`, from main as `<version>-nightly.<date>.<commit>` tagged `next` and `latest`; a branch release as `<version>-<branch>.<date>.<commit>` tagged with the branch's name only. Each package's trusted publisher must allow npm dist-tag operations |
+| `release`, `pages` | | the nightly release, a tagged release or a branch release (the pre-release `branch-<branch>`, replaced by each new one); the website from main |
 
 **What runs when.** Main, tags, the nightly schedule (02:41 UTC) and
 dispatches run everything (full runs). On other branches a push leaves out
@@ -192,6 +196,17 @@ beyond linux-x64) and runs only what its changes since the last green
 commit need: only `*.md`, nothing; `site/`,
 `site` and `playground`; anything else, everything. A newer push to a
 branch cancels its run; runs on main, `hxmc` and tags always finish.
+
+**Branch releases.** A dispatch with `publish` on a branch other than main
+(Actions → build → Run workflow, or `gh workflow run build.yml --ref <branch>
+-f publish=true`) is a full run that publishes like main, under the branch's
+name: npm `<version>-<branch>.<date>.<commit>` with the dist-tag `<branch>`
+(`npm i @hxmc/cli@<branch>`; never `latest` or `next`), and the GitHub
+pre-release `branch-<branch>`. The name is lowercased with `-` for anything
+but letters and digits, and gets `branch-` in front when it would not start
+with a letter or would be `latest`, `next` or `nightly`. Pushes to the branch
+do not cancel it. `npm dist-tag rm @hxmc/cli <branch>` (for each package)
+removes the tag once the branch is done.
 
 ## Benchmarks
 
