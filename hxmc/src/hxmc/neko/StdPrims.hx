@@ -331,7 +331,13 @@ class StdPrims {
 			if (a[1] == true) reverse(b);
 			return b.getDouble(0);
 		});
-		add("run_gc", 1, (vm, a) -> null);
+		// (a major collection, or a minor one, then the finalisers it queued, as
+		// Boehm's GC_gcollect runs Neko's: an ndll's abstracts' finalizers)
+		add("run_gc", 1, (vm, a) -> {
+			hxmc.NativeGc.collect(a[0].bool());
+			hxmc.NativeGc.runFinalisers();
+			return null;
+		});
 		add("gc_stats", 0, (vm, a) -> {
 			var o = new NObj();
 			o.set(Fields.id("heap"), 0);

@@ -24,6 +24,10 @@ class Prims {
 		return f;
 	}
 
+	// Neko's libraries this VM has itself (never loaded from an ndll)
+	public static function builtin(lib:String):Bool
+		return lib == "std" || lib == "regexp" || lib == "zlib" || lib == "ssl";
+
 	static function add(name:String, nargs:Int, f:Prim) {
 		table.set(name, Builtins.prim(name, nargs, f));
 	}

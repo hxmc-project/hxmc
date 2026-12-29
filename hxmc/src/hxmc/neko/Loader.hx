@@ -77,6 +77,12 @@ class Loader {
 		var nargs = a[1].int();
 		if (nargs >= 10 || nargs < -1) throw Builtins.failure;
 		var f = Prims.find(name, nargs);
+		// (another library's: an ndll's, Neko's own ones being this VM's)
+		var at = name.indexOf("@");
+		if (f == null && at > 0) {
+			var lib = name.substr(0, at);
+			if (!Prims.builtin(lib)) f = Ndll.find(o.get(Fields.id("path")), lib, name.substr(at + 1), nargs);
+		}
 		if (f == null) throw VM.failure("Primitive not found : " + name + "(" + nargs + ")", "load.c", 357);
 		return f;
 	}
