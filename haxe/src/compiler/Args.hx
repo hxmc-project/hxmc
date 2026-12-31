@@ -153,7 +153,7 @@ class Args {
 		{category: "Compilation Server", ok: ["--server-listen"], dep: ["--wait"], hint: "[[host:]port]|stdio]", doc: "wait on the given port (or use standard i/o) for commands to run"},
 		{category: "Compilation Server", ok: ["--server-connect"], dep: [], hint: "[host:]port]", doc: "connect to the given port and wait for commands to run"},
 		{category: "Compilation Server", ok: ["--connect"], dep: [], hint: "<[host:]port>", doc: "connect on the given port and run commands there"},
-		{category: "Compilation", ok: ["-C", "--cwd"], dep: [], hint: "<directory>", doc: "set current working directory"},
+		{category: "Compilation", ok: ["-C", "--cwd"], dep: [], hint: "<directory>", doc: "set the current compilation's working directory"},
 		{category: "Compilation", ok: ["--haxelib-global"], dep: [], hint: "", doc: "pass --global argument to haxelib"},
 		{category: "Compilation", ok: ["-w"], dep: [], hint: "<warning list>", doc: "enable or disable specific warnings"},
 	];
