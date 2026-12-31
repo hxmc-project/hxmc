@@ -2598,7 +2598,7 @@ class Genhl {
 				}
 			case TVar(v, e):
 				if (e == null) {
-					if (capturedIndex(ctx, v) == null) declVar(ctx, v);
+					if (capturedIndex(ctx, v) == null) allocVar(ctx, v, true);
 				} else {
 					var ri = evalTo(ctx, e, toType(ctx, v.vType));
 					var idx = capturedIndex(ctx, v);
