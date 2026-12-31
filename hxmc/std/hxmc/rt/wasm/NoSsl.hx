@@ -44,4 +44,9 @@ class NoSsl {
 	public static function sslSetup(ssl:Dynamic, conf:Dynamic):Int { noSsl(); return 0; }
 	public static function bioError(ssl:Dynamic):Int { noSsl(); return 0; }
 	public static function bioErrorSend(ssl:Dynamic):Bool { noSsl(); return false; }
+	public static function sslVerifyInfo(ssl:Dynamic):String { noSsl(); return null; }
+	public static function md(type:Int, data:haxe.io.Bytes):Null<haxe.io.Bytes> { noSsl(); return null; }
+	public static function pkSign(pk:Dynamic, type:Int, hash:haxe.io.Bytes, sig:haxe.io.Bytes, rng:Dynamic):Int { noSsl(); return 0; }
+	public static function pkVerify(pk:Dynamic, type:Int, hash:haxe.io.Bytes, sig:haxe.io.Bytes):Int { noSsl(); return 0; }
+	public static inline var PK_SIGNATURE_MAX_SIZE = 1024;
 }

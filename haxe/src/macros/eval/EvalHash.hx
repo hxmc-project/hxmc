@@ -222,12 +222,6 @@ class EvalHash {
 	public static final key_sys_net_Tls = hash("sys.thread.Tls");
 	public static final key_sys_net_Deque = hash("sys.thread.Deque");
 	public static final key_sys_thread_EventLoop = hash("sys.thread.EventLoop");
-	public static final key_mbedtls_Config = hash("mbedtls.Config");
-	public static final key_mbedtls_CtrDrbg = hash("mbedtls.CtrDrbg");
-	public static final key_mbedtls_Entropy = hash("mbedtls.Entropy");
-	public static final key_mbedtls_PkContext = hash("mbedtls.PkContext");
-	public static final key_mbedtls_Ssl = hash("mbedtls.Ssl");
-	public static final key_mbedtls_X509Crt = hash("mbedtls.X509Crt");
 	public static final key_eval_luv_Result = hash("eval.luv.Result");
 	public static final key_eval_luv_LuvException = hash("eval.luv.LuvException");
 	public static final key_eval_luv_ReceiveHandle = hash("eval.luv.ReceiveHandle");
@@ -285,4 +279,8 @@ class EvalHash {
 	public static final key_haxe_atomic_AtomicInt = hash("haxe.atomic.AtomicInt");
 	public static final key_haxe_atomic_AtomicObject = hash("haxe.atomic.AtomicObject");
 	public static final key_eval_integers_Int64 = hash("eval.integers._Int64.Int64_Impl_"); // TODO: wonky...
+	public static final key_sys_ssl_Certificate = hash("sys.ssl.Certificate");
+	public static final key_sys_ssl_Key = hash("sys.ssl.Key");
+	public static final key_eval_ssl_Ssl = hash("eval.ssl.Ssl");
+	public static final key_eval_ssl_Config = hash("eval.ssl.Config");
 }
