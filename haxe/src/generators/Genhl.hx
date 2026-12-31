@@ -803,14 +803,13 @@ class Genhl {
 
 	static function isOverridden(ctx:HlContext, c:TClass, f:TClassField):Bool return ctx.overrides.exists(overrideKey(f.cfName, c.clPath));
 
-	// port: compare treats every NaN as equal and 0.0 as equal to -0.0
+	// port: the key of `Int64.bits_of_float f`, as a string
 	static function floatKey(f:Float):String {
-		if (Math.isNaN(f)) return "nan";
-		if (f == 0) return "0";
 		var b = haxe.io.FPHelper.doubleToI64(f);
 		return haxe.Int64.getHigh(b) + ":" + haxe.Int64.getLow(b);
 	}
 
+	/* bits keep 0. and -0. apart */
 	static function allocFloat(ctx:HlContext, f:Float):Int return lookup(ctx.cfloats, floatKey(f), () -> f);
 
 	static function allocI32(ctx:HlContext, i:Int):Int return lookup(ctx.cints, Std.string(i), () -> i);
