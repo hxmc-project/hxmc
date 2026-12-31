@@ -6100,6 +6100,10 @@ class Genhl {
 		return overrides;
 	}
 
+	static function openDumpFile(com:Gctx, file:String):sys.io.FileOutput {
+		return core.Path.createFile(true, "", [], [Gctx.definedValueSafe(com, Define.DumpPath, "dump"), file]);
+	}
+
 	/* the generation of the code: the objects of the classes, of the entry point
 		and of the enum constructors, then their link */
 	static function generateCode(com:Gctx, sequential:Bool = false):{code:Code, gnames:Vector<String>} {
@@ -6197,7 +6201,9 @@ class Genhl {
 					buf.add(r.dump);
 					x.o.oFuns[x.i] = r.f;
 				}
-				sys.io.File.saveContent("dump/hlopt.txt", buf.toString());
+				var ch = openDumpFile(com, "hlopt.txt");
+				ch.writeString(buf.toString());
+				ch.close();
 			} else {
 				var n = todo.length;
 				function opt(k:Int) {
@@ -6281,7 +6287,9 @@ class Genhl {
 		if (dump) {
 			var buf = new StringBuf();
 			Hlcode.dump(s -> buf.add(s + "\n"), code);
-			sys.io.File.saveContent("dump/hlcode.txt", buf.toString());
+			var ch = openDumpFile(com, "hlcode.txt");
+			ch.writeString(buf.toString());
+			ch.close();
 		}
 		if (hlCheck) Hlinterp.check(com.error, code);
 		var t = core.Timer.startTimer(com.timerCtx, ["generate", "hl", "write"]);
