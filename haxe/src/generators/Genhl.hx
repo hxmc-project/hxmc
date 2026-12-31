@@ -3178,10 +3178,14 @@ class Genhl {
 				return tmp;
 			case TUnop(Neg, _, v):
 				var t = toType(ctx, e.etype);
-				var tmp = allocTmp(ctx, t);
-				var r = evalTo(ctx, v, t);
+				var nt = switch t {
+					case HDyn: HF64;
+					case _: t;
+				}
+				var tmp = allocTmp(ctx, nt);
+				var r = evalTo(ctx, v, nt);
 				op(ctx, ONeg(tmp, r));
-				return tmp;
+				return castTo(ctx, tmp, t, e.epos);
 			case TUnop(Spread, _, _):
 				return die("Unexpected spread operator", "genhl.ml", e.epos);
 			case TUnop(NegBits, _, v):
