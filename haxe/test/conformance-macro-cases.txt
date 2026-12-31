@@ -24,7 +24,6 @@ hxml eval-Issue11538-compile haxe/upstream/tests/misc/eval/projects/Issue11538 c
 hxml eval-Issue11545-compile haxe/upstream/tests/misc/eval/projects/Issue11545 compile.hxml
 hxml eval-Issue11582-compile haxe/upstream/tests/misc/eval/projects/Issue11582 compile.hxml
 hxml eval-Issue11625-compile haxe/upstream/tests/misc/eval/projects/Issue11625 compile.hxml
-hxml eval-Issue11631-compile haxe/upstream/tests/misc/eval/projects/Issue11631 compile.hxml
 hxml eval-Issue11670-compile haxe/upstream/tests/misc/eval/projects/Issue11670 compile.hxml
 hxml eval-Issue11682-compile haxe/upstream/tests/misc/eval/projects/Issue11682 compile.hxml
 hxml eval-Issue11740-compile1 haxe/upstream/tests/misc/eval/projects/Issue11740 compile1.hxml

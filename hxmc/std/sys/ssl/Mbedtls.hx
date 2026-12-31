@@ -1,4 +1,5 @@
-// hxmc: haxe/upstream/std/eval/_std/sys/ssl/Mbedtls.hx (the shared mbedtls state of
+// hxmc: Eval's std/eval/_std/sys/ssl/Mbedtls.hx as of upstream d3d74a9 (upstream
+// replaced it with eval.ssl in 03afba72e) (the shared mbedtls state of
 // sys.ssl) over hxmc.NativeSsl (hxmc.rt.Ssl) instead of the mbedtls.* classes
 
 package sys.ssl;

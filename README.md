@@ -18,7 +18,7 @@ playground: <https://haxe-in-haxe.ben.mk>.
 | | |
 | --- | --- |
 | **Supported** | |
-| Compiler port | Haxe 5.0.0-preview.1, upstream commit `d3d74a9` |
+| Compiler port | Haxe 5.0.0-preview.1, upstream commit `9873b03` |
 | Native targets | Linux, macOS, Windows; x86-64 and ARM64 |
 | WebAssembly | `wasm32-wasi` (node, wasmtime, browsers) |
 | Macros | Eval, as upstream |

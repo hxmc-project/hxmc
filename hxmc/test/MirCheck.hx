@@ -16,8 +16,7 @@ import sys.FileSystem;
 // HXMC_STD: hxmc's std for the macro context. Each part runs; exits 1 if one
 // failed.
 class MirCheck {
-	// (Issue11631 uses Eval's own mbedtls package)
-	static final KNOWN = ["eval-Issue11631-compile"];
+	static final KNOWN:Array<String> = [];
 
 	static function main() {
 		var a = parseArgs(Sys.args(), ["--eval", "--haxe", "--reference", "-j", "--summary"]);
