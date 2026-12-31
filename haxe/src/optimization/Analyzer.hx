@@ -786,13 +786,6 @@ class Debug {
 		}
 	}
 
-	public static function platformNameMacro(com:context.SafeCom.SafeContext):String return core.Define.defined(com.defines,
-		core.Define.Macro) ? "macro" : core.Globals.platformName(com.platform);
-
-	public static function getDumpPath(ctx:AnalyzerContext, c:TClass,
-			cf:TClassField):Array<String> return [ctx.com.dumpConfig.dumpPath, platformNameMacro(ctx.com)].concat(c.clPath.pack)
-			.concat([c.clPath.name + "." + cf.cfName]);
-
 	public static function dotDebug(ctx:AnalyzerContext, c:GlobalTypePath, cf:String):Void {
 		var g = ctx.graph;
 		inline function start(suffix:String):Dynamic return context.DotGraph.startGraph(context.DotGraph.getDumpPath(ctx.com, c, cf),
