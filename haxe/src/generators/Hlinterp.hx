@@ -3696,7 +3696,16 @@ class Hlinterp {
 						if (f == 0) rtype(r) else tfield(r, f - 1, false);
 					case OAsm(_, _, r):
 						if (r > 0) rtype(r - 1);
-					case OCatch(_):
+					case OCatch(g):
+						if (i == 0 || (switch f.code[i - 1] {
+							case OTrap(_, _) | OCatch(_): false;
+							case _: true;
+						}))
+							error("OCatch should follow OTrap or OCatch");
+						switch code.globals[g] {
+							case HObj(p) if (try resolveField(p, 0).t.match(HType) catch (_:core.ds.NotFound) false):
+							case t: error("OCatch global should be a type object and not " + tstr(t));
+						}
 				}
 			}
 			/* TODO : check that all path correctly initialize NULL values and reach a return */

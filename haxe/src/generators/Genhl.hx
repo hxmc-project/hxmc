@@ -3594,15 +3594,17 @@ class Genhl {
 				var rtrap = allocTmp(ctx, HDyn);
 				op(ctx, OTrap(rtrap, -1)); /* loop */
 				ctx.m.mtrys = ctx.m.mtrys + 1;
-				if (compareVersion(ctx.hlVer, "1.16.0") >= 0) {
+				var hasWildcard = core.ds.ArrayTools.exists(catches, c -> Meta.has(Meta.ExceptionTypeCheck, c.variable.vMeta));
+				if (compareVersion(ctx.hlVer, "1.16.0") >= 0 && !hasWildcard) {
 					var catchedTypes:Array<Int> = []; // port: list, head first
 					function findMeta(e:TExpr):Void {
 						switch e.eexpr {
 							/* Std.isOfType(e, t) */
 							case TMeta(m, {eexpr: TCall(_, [_, {eexpr: TTypeExpr(mt)}])}) if (Meta.metaEq(Meta.ExceptionTypeCheck, m.meta)):
 								catchedTypes.unshift(typeGlobal(ctx, mt, e.epos).g);
-							case TMeta(m, {eexpr: TConst(TBool(true))}) if (Meta.metaEq(Meta.ExceptionTypeCheck, m.meta)):
-								catchedTypes.unshift(coreTypeGlobal(ctx, "Dynamic"));
+							case TMeta(m, {eexpr: TUnop(Not, Prefix, {eexpr: TCall(_, [_, {eexpr: TTypeExpr(mt)}])})}) if (Meta.metaEq(Meta.ExceptionTypeCheck, m.meta)):
+								catchedTypes.unshift(typeGlobal(ctx, mt, e.epos).g);
+							case TTry(_, _):
 							case _:
 								core.Texpr.iter(findMeta, e);
 						}
