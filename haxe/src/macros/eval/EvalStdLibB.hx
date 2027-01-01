@@ -1967,6 +1967,8 @@ class StdType {
 		var index = EvalDecode.decodeInt(index);
 		switch e {
 			case VPrototype({pkind: PEnum(names)}):
+				if (index < 0 || index >= names.length)
+					EvalContext.excString(index + " is not a valid enum constructor index");
 				try {
 					createEnum_(e, EvalHash.hash(StdLibBHelpers.listNth(names, index).name), params);
 				} catch (_:NotFound) {

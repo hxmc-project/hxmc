@@ -1,4 +1,5 @@
-// hxmc: haxe/upstream/std/eval/_std/sys/ssl/Socket.hx over hxmc.NativeSsl (hxmc.rt.Ssl),
+// hxmc: Eval's std/eval/_std/sys/ssl/Socket.hx as of upstream d3d74a9 (upstream
+// replaced it with eval.ssl in 03afba72e) over hxmc.NativeSsl (hxmc.rt.Ssl),
 // whose BIO sends and receives on the descriptor of the sys.net.Socket.
 // hxmc: mbedtls's WANT_READ/WANT_WRITE results (non-blocking sockets) throw
 // haxe.io.Error.Blocked (Eval tests for -1, which mbedtls never returns), and

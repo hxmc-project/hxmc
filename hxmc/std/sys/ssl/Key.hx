@@ -1,4 +1,5 @@
-// hxmc: haxe/upstream/std/eval/_std/sys/ssl/Key.hx over hxmc.NativeSsl (hxmc.rt.Ssl)
+// hxmc: Eval's std/eval/_std/sys/ssl/Key.hx as of upstream d3d74a9 (upstream
+// replaced it with eval.ssl in 03afba72e) over hxmc.NativeSsl (hxmc.rt.Ssl)
 
 package sys.ssl;
 

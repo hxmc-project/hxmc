@@ -6,9 +6,9 @@ import hxmc.I64;
 import hxmc.rt.C;
 import hxmc.unsafe.*;
 
-// mbedtls behind hxmc.NativeSsl (the Eval natives of mbedtls.* and sys.ssl.*,
-// src/macros/eval/EvalSsl.hx), mirroring the OCaml bindings
-// haxe/libs/mbedtls/mbedtls_stubs.c used by haxe/src/macro/eval/evalSsl.ml;
+// mbedtls behind hxmc.NativeSsl (the TLS of Eval's natives,
+// haxe/src/libs/haxe_ssl_mbedtls/HaxeSsl.hx, and hxmc's sys.ssl), mirroring the OCaml bindings
+// haxe/libs/mbedtls/mbedtls_stubs.c used by haxe/libs/haxe_ssl_mbedtls/haxe_ssl.ml;
 // once C (rt_ssl.c), now Haxe calling mbedtls directly (docs/hxmc.md, "Runtime in Haxe").
 // mbedtls itself stays the prebuilt ssl.o, linked when a program uses it.
 //
@@ -247,7 +247,8 @@ class Ssl {
 		return timeToTimeT(ptr(chain).add(CRT_VALID_FROM));
 
 	// 0 when the system store was loaded; otherwise
-	// sys.ssl.Mbedtls.loadDefaultCertificates reads the CA files of
+	// sys.ssl.Mbedtls.loadDefaultCertificates (HaxeSsl's
+	// Certificate.loadDefaults for Eval) reads the CA files of
 	// Sys.systemName(). Upstream's Windows (system "Root" store) and macOS
 	// (Security framework) branches; Linux has neither (1, as upstream on
 	// Linux and the BSDs).
@@ -381,11 +382,9 @@ class Ssl {
 		M.mbedtls_ssl_conf_rng(ptr(conf), Mem.sym("mbedtls_ctr_drbg_random"), ptr(rng));
 	}
 
-	// ---- Pk: ml_mbedtls_pk_parse_* return the C int without Val_int, so OCaml
-	// reads the result as an immediate (r asr 1); the error codes Eval sees are halved
-
-	static inline function camlRawInt(r:Int):Int
-		return r >> 1;
+	// ---- Pk
+	// (upstream's ml_mbedtls_pk_parse_* return the C int without Val_int, so
+	// OCaml halves it; Eval no longer goes through them: these are mbedtls's codes)
 
 	@:hxmc.unsafe(gc) public static function pkInit():Dynamic {
 		var p = alloc(PK_SIZE);
@@ -393,22 +392,66 @@ class Ssl {
 		return Rt.rt_native_new_refs(p, Callback.addr(freePk), 0);
 	}
 
+	// mbedtls reads a key as PEM when its last byte is NUL (counted in the
+	// length), else as DER: the NUL after the bytes is counted for a PEM key
+	// only (the OCaml bindings always count it, which fails every DER key)
+	static function keyLength(key:Bytes):Int {
+		var pem = "-----BEGIN";
+		for (i in 0...key.length - pem.length + 1) {
+			var j = 0;
+			while (j < pem.length && key.get(i + j) == StringTools.fastCodeAt(pem, j)) j++;
+			if (j == pem.length) return key.length + 1;
+		}
+		return key.length;
+	}
+
 	@:hxmc.unsafe(gc) public static function pkParseKey(ctx:Dynamic, key:Bytes, password:Null<String>, rng:Dynamic):Int {
+		var len = keyLength(key);
 		return Arena.scopedValue(a -> {
 			var pwd = a.cstring(password);
 			var pwdlen:I64 = pwd.isNull() ? 0 : (pwd.length() : I64);
-			camlRawInt(M.mbedtls_pk_parse_key(ptr(ctx), bytesZ(a, key), (key.length + 1 : I64), pwd, pwdlen));
+			M.mbedtls_pk_parse_key(ptr(ctx), bytesZ(a, key), (len : I64), pwd, pwdlen);
 		});
 	}
 
 	@:hxmc.unsafe(gc) public static function pkParseKeyfile(ctx:Dynamic, path:String, password:Null<String>, rng:Dynamic):Int
-		return Arena.scopedValue(a -> camlRawInt(M.mbedtls_pk_parse_keyfile(ptr(ctx), a.cstring(path), a.cstring(password))));
+		return Arena.scopedValue(a -> M.mbedtls_pk_parse_keyfile(ptr(ctx), a.cstring(path), a.cstring(password)));
 
-	@:hxmc.unsafe(gc) public static function pkParsePublicKey(ctx:Dynamic, key:Bytes):Int
-		return Arena.scopedValue(a -> camlRawInt(M.mbedtls_pk_parse_public_key(ptr(ctx), bytesZ(a, key), (key.length + 1 : I64))));
+	@:hxmc.unsafe(gc) public static function pkParsePublicKey(ctx:Dynamic, key:Bytes):Int {
+		var len = keyLength(key);
+		return Arena.scopedValue(a -> M.mbedtls_pk_parse_public_key(ptr(ctx), bytesZ(a, key), (len : I64)));
+	}
 
 	@:hxmc.unsafe(gc) public static function pkParsePublicKeyfile(ctx:Dynamic, path:String):Int
-		return Arena.scopedValue(a -> camlRawInt(M.mbedtls_pk_parse_public_keyfile(ptr(ctx), a.cstring(path))));
+		return Arena.scopedValue(a -> M.mbedtls_pk_parse_public_keyfile(ptr(ctx), a.cstring(path)));
+
+	// ---- Digest: the digests, signatures and verifications of the Eval natives'
+	// sys.ssl.Digest (haxe/src/libs/haxe_ssl_mbedtls/HaxeSsl.hx), by type
+	// (mbedtls_md_type_t)
+
+	// the digest of `data`; null: the type is not available
+	@:hxmc.unsafe(gc) public static function md(type:Int, data:Bytes):Null<Bytes> {
+		var info = M.mbedtls_md_info_from_type(type);
+		if (info.isNull()) return null;
+		var out = Bytes.alloc(M.mbedtls_md_get_size(info) & 0xFF);
+		M.mbedtls_md(info, bytes(data), (data.length : I64), bytes(out));
+		return out;
+	}
+
+	// the signature of `hash` (a digest of the type) into `sig`
+	// (PK_SIGNATURE_MAX_SIZE bytes): its length, or the error (< 0)
+	@:hxmc.unsafe(gc) public static function pkSign(ctx:Dynamic, type:Int, hash:Bytes, sig:Bytes, rng:Dynamic):Int {
+		var len:Ptr = Mem.stack(8);
+		Mem.setI64(len, 0, 0);
+		var r = M.mbedtls_pk_sign(ptr(ctx), type, bytes(hash), (hash.length : I64), bytes(sig), len, Mem.sym("mbedtls_ctr_drbg_random"), ptr(rng));
+		return r != 0 ? r : Mem.getI64(len, 0).toInt();
+	}
+
+	// 0: `sig` is the signature of `hash` (a digest of the type); otherwise the error
+	@:hxmc.unsafe(gc) public static function pkVerify(ctx:Dynamic, type:Int, hash:Bytes, sig:Bytes):Int
+		return M.mbedtls_pk_verify(ptr(ctx), type, bytes(hash), (hash.length : I64), bytes(sig), (sig.length : I64));
+
+	public static inline var PK_SIGNATURE_MAX_SIZE = 1024;
 
 	// ---- Ssl: the context and its BIO state (hx_ssl)
 
@@ -490,6 +533,17 @@ class Ssl {
 		return M.mbedtls_ssl_setup(ptr(ssl), ptr(conf));
 	}
 
+	// the reasons the peer's certificate failed verification
+	// (mbedtls_ssl_get_verify_result, mbedtls_x509_crt_verify_info), one per line
+	@:hxmc.unsafe(gc) public static function sslVerifyInfo(ssl:Dynamic):String {
+		var flags = M.mbedtls_ssl_get_verify_result(ptr(ssl));
+		var buf = Mem.stack(512);
+		LibC.memset(buf, 0, 512);
+		// (the prefix: the empty string at the end of buf)
+		M.mbedtls_x509_crt_verify_info(buf, 511, buf.add(511), flags);
+		return str(buf, LibC.strlen(buf).toInt());
+	}
+
 	// errno of the BIO's failed send/recv during the last handshake/read/write (0: none)
 	@:hxmc.unsafe(gc) public static function bioError(ssl:Dynamic):Int
 		return Mem.getI32(ptr(ssl), SSL_BIO_ERRNO);
@@ -562,6 +616,13 @@ class Ssl {
 	static function mbedtls_ssl_set_bio(ssl:Ptr, ctx:Ptr, send:Ptr, recv:Ptr, recvTimeout:Ptr):Void;
 	static function mbedtls_ssl_set_hostname(ssl:Ptr, host:CString):Int;
 	static function mbedtls_ssl_setup(ssl:Ptr, conf:Ptr):Int;
+	static function mbedtls_ssl_get_verify_result(ssl:Ptr):Int;
+	static function mbedtls_x509_crt_verify_info(buf:Ptr, size:I64, prefix:Ptr, flags:Int):Int;
+	static function mbedtls_md_info_from_type(type:Int):Ptr;
+	static function mbedtls_md_get_size(info:Ptr):Int;
+	static function mbedtls_md(info:Ptr, input:Ptr, len:I64, out:Ptr):Int;
+	static function mbedtls_pk_sign(pk:Ptr, md:Int, hash:Ptr, hashLen:I64, sig:Ptr, sigLen:Ptr, f:Ptr, rng:Ptr):Int;
+	static function mbedtls_pk_verify(pk:Ptr, md:Int, hash:Ptr, hashLen:I64, sig:Ptr, sigLen:I64):Int;
 }
 
 @:hxmc.c private extern class MBlocking {

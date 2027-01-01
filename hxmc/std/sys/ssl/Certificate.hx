@@ -1,4 +1,5 @@
-// hxmc: haxe/upstream/std/eval/_std/sys/ssl/Certificate.hx over hxmc.NativeSsl (hxmc.rt.Ssl);
+// hxmc: Eval's std/eval/_std/sys/ssl/Certificate.hx as of upstream d3d74a9 (upstream
+// replaced it with eval.ssl in 03afba72e) over hxmc.NativeSsl (hxmc.rt.Ssl);
 // as there, parse errors are ignored
 
 package sys.ssl;

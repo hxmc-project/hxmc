@@ -9,7 +9,8 @@ using StringTools;
 // Every case of the lists (default the HXB and macro lists) is executed by
 // the reference and by the port; exit code, stdout and stderr must agree.
 // direct/module cases get --interp appended; hxml cases run as written when
-// they execute (--interp, --run, -x), in a scratch copy of their directory
+// they execute (--interp, --run, -x) or only print (--help-user-metas and the
+// other --help flags), in a scratch copy of their directory
 // (nothing is written into the submodule), and are skipped otherwise; hxblib
 // cases run against a library archive the reference builds first, when they
 // use --interp. Times are summed per side (Eval against Eval).
@@ -33,7 +34,7 @@ class Interp {
 		var cases = [for (f in files) for (c in Conformance.parseCases(f)) if ((rest.length == 0 || Lambda.exists(rest, x -> c.name.contains(x))) && !skips.contains(c.name)) c];
 		mkdirs(GENERATED);
 		var gen = FileSystem.fullPath(GENERATED);
-		var executes = ~/^\s*(--interp|--run|-x)\b/m;
+		var executes = ~/^\s*(--interp|--run|-x|--help[\w-]*)\b/m;
 		var counts = new Map<String, Int>();
 		var tr = 0.0, tp = 0.0;
 		parallel(cases, o.int("-j", cpus()), c -> {

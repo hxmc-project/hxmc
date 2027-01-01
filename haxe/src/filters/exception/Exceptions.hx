@@ -126,6 +126,17 @@ class Exceptions {
 	}
 
 	/**
+		Flags the catch var of a wildcard catch.
+	*/
+	public static function addMetaWildcardCatch(v:TVar):Void {
+		if (!Meta.has(ExceptionTypeCheck, v.vMeta)) v.vMeta = VectorTools.cons(({
+			meta: core.MetaList.StrictMeta.ExceptionTypeCheck,
+			exprs: vector(),
+			pos: v.vPos
+		} : core.Ast.MetadataEntry), v.vMeta);
+	}
+
+	/**
 		Generate `Std.isOfType(e, t)`
 	**/
 	public static function stdIs(ctx:ExceptionContext, e:TExpr, t:T, p:Pos):TExpr {
@@ -258,9 +269,10 @@ class Exceptions {
 			// catch(e:ExtendsHaxeError)
 			if (ExceptionFunctions.isHaxeException(currentT)) {
 				// catch(e:haxe.Exception) is a wildcard catch
-				condition = core.TUnification.fastEq(haxeExceptionType(ctx),
-					currentT) ? addMetaExceptionTypeCheck(TypeOps.mk(TConst(TBool(true)), ctx.basic.tbool,
-						v.vPos)) : stdIs(ctx, caught.getHaxeException(v.vPos), v.vType, v.vPos);
+				condition = if (core.TUnification.fastEq(haxeExceptionType(ctx), currentT)) {
+					addMetaWildcardCatch(catchVar);
+					TypeOps.mk(TConst(TBool(true)), ctx.basic.tbool, v.vPos);
+				} else stdIs(ctx, caught.getHaxeException(v.vPos), v.vType, v.vPos);
 				if (varUsed) body = TypeOps.mk(TBlock(vector(
 					// var v:ExceptionType = cast haxe_exception_local;
 					TypeOps.mk(TVar(v, TypeOps.mkCast(caught.getHaxeException(v.vPos), v.vType, v.vPos)), ctx.basic.tvoid, v.vPos),
@@ -269,6 +281,7 @@ class Exceptions {
 			} else if (currentT == TypeOps.tDynamic) { // catch(e:Dynamic)
 				setNeedsExceptionStack(catchVar);
 				// this is a wildcard catch
+				addMetaWildcardCatch(catchVar);
 				condition = TypeOps.mk(TConst(TBool(true)), ctx.basic.tbool, v.vPos);
 				// `var v:Dynamic = catch_local;` or `var v:Dynamic = haxe_exception_local.unwrap();`
 				var decl = varUsed ? TypeOps.mk(TVar(v, ctx.catchesAnything ? catchLocal : caught.unwrap(v.vPos)), ctx.basic.tvoid,
@@ -277,6 +290,7 @@ class Exceptions {
 			} else if (core.TUnification.fastEq(ctx.wildcardCatchType, currentT)) { // catch(e:NativeWildcardException)
 				setNeedsExceptionStack(catchVar);
 				// this is a wildcard catch
+				addMetaWildcardCatch(catchVar);
 				condition = TypeOps.mk(TConst(TBool(true)), ctx.basic.tbool, v.vPos);
 				// var v:NativeWildcardException = catch_var;
 				var decl = varUsed ? TypeOps.mk(TVar(v, catchLocal), ctx.basic.tvoid,

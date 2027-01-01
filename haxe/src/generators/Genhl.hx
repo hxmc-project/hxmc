@@ -803,14 +803,13 @@ class Genhl {
 
 	static function isOverridden(ctx:HlContext, c:TClass, f:TClassField):Bool return ctx.overrides.exists(overrideKey(f.cfName, c.clPath));
 
-	// port: compare treats every NaN as equal and 0.0 as equal to -0.0
+	// port: the key of `Int64.bits_of_float f`, as a string
 	static function floatKey(f:Float):String {
-		if (Math.isNaN(f)) return "nan";
-		if (f == 0) return "0";
 		var b = haxe.io.FPHelper.doubleToI64(f);
 		return haxe.Int64.getHigh(b) + ":" + haxe.Int64.getLow(b);
 	}
 
+	/* bits keep 0. and -0. apart */
 	static function allocFloat(ctx:HlContext, f:Float):Int return lookup(ctx.cfloats, floatKey(f), () -> f);
 
 	static function allocI32(ctx:HlContext, i:Int):Int return lookup(ctx.cints, Std.string(i), () -> i);
@@ -2598,7 +2597,7 @@ class Genhl {
 				}
 			case TVar(v, e):
 				if (e == null) {
-					if (capturedIndex(ctx, v) == null) declVar(ctx, v);
+					if (capturedIndex(ctx, v) == null) allocVar(ctx, v, true);
 				} else {
 					var ri = evalTo(ctx, e, toType(ctx, v.vType));
 					var idx = capturedIndex(ctx, v);
@@ -3178,10 +3177,14 @@ class Genhl {
 				return tmp;
 			case TUnop(Neg, _, v):
 				var t = toType(ctx, e.etype);
-				var tmp = allocTmp(ctx, t);
-				var r = evalTo(ctx, v, t);
+				var nt = switch t {
+					case HDyn: HF64;
+					case _: t;
+				}
+				var tmp = allocTmp(ctx, nt);
+				var r = evalTo(ctx, v, nt);
 				op(ctx, ONeg(tmp, r));
-				return tmp;
+				return castTo(ctx, tmp, t, e.epos);
 			case TUnop(Spread, _, _):
 				return die("Unexpected spread operator", "genhl.ml", e.epos);
 			case TUnop(NegBits, _, v):
@@ -3594,15 +3597,17 @@ class Genhl {
 				var rtrap = allocTmp(ctx, HDyn);
 				op(ctx, OTrap(rtrap, -1)); /* loop */
 				ctx.m.mtrys = ctx.m.mtrys + 1;
-				if (compareVersion(ctx.hlVer, "1.16.0") >= 0) {
+				var hasWildcard = core.ds.ArrayTools.exists(catches, c -> Meta.has(Meta.ExceptionTypeCheck, c.variable.vMeta));
+				if (compareVersion(ctx.hlVer, "1.16.0") >= 0 && !hasWildcard) {
 					var catchedTypes:Array<Int> = []; // port: list, head first
 					function findMeta(e:TExpr):Void {
 						switch e.eexpr {
 							/* Std.isOfType(e, t) */
 							case TMeta(m, {eexpr: TCall(_, [_, {eexpr: TTypeExpr(mt)}])}) if (Meta.metaEq(Meta.ExceptionTypeCheck, m.meta)):
 								catchedTypes.unshift(typeGlobal(ctx, mt, e.epos).g);
-							case TMeta(m, {eexpr: TConst(TBool(true))}) if (Meta.metaEq(Meta.ExceptionTypeCheck, m.meta)):
-								catchedTypes.unshift(coreTypeGlobal(ctx, "Dynamic"));
+							case TMeta(m, {eexpr: TUnop(Not, Prefix, {eexpr: TCall(_, [_, {eexpr: TTypeExpr(mt)}])})}) if (Meta.metaEq(Meta.ExceptionTypeCheck, m.meta)):
+								catchedTypes.unshift(typeGlobal(ctx, mt, e.epos).g);
+							case TTry(_, _):
 							case _:
 								core.Texpr.iter(findMeta, e);
 						}
@@ -6100,6 +6105,10 @@ class Genhl {
 		return overrides;
 	}
 
+	static function openDumpFile(com:Gctx, file:String):sys.io.FileOutput {
+		return core.Path.createFile(true, "", [], [Gctx.definedValueSafe(com, Define.DumpPath, "dump"), file]);
+	}
+
 	/* the generation of the code: the objects of the classes, of the entry point
 		and of the enum constructors, then their link */
 	static function generateCode(com:Gctx, sequential:Bool = false):{code:Code, gnames:Vector<String>} {
@@ -6197,7 +6206,9 @@ class Genhl {
 					buf.add(r.dump);
 					x.o.oFuns[x.i] = r.f;
 				}
-				sys.io.File.saveContent("dump/hlopt.txt", buf.toString());
+				var ch = openDumpFile(com, "hlopt.txt");
+				ch.writeString(buf.toString());
+				ch.close();
 			} else {
 				var n = todo.length;
 				function opt(k:Int) {
@@ -6281,7 +6292,9 @@ class Genhl {
 		if (dump) {
 			var buf = new StringBuf();
 			Hlcode.dump(s -> buf.add(s + "\n"), code);
-			sys.io.File.saveContent("dump/hlcode.txt", buf.toString());
+			var ch = openDumpFile(com, "hlcode.txt");
+			ch.writeString(buf.toString());
+			ch.close();
 		}
 		if (hlCheck) Hlinterp.check(com.error, code);
 		var t = core.Timer.startTimer(com.timerCtx, ["generate", "hl", "write"]);

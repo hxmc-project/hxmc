@@ -1434,7 +1434,7 @@ bin/npm/native/<target>/haxe`), and CI's Linux x86-64 test job runs it
 (the Mir lane): the corpus in it (`Corpus --mir-run`, as `make
 mir-check`; the cases known to fail there: `Corpus.MIR_RUN_KNOWN`),
 the macro cases with Mir macros against the reference (as `make
-mir-check`: 66 of 67, Issue11631 uses Eval's `mbedtls`). The compiler carries the table of its
+mir-check`: 68 of 68, and 1 that writes no archive). The compiler carries the table of its
 symbols and its functions' fingerprints and flags as data
 (`macro.HostTable`, made at its link: 212 KB on linux-x86_64). Its
 symbols are the ones code loaded at run time can name: not the

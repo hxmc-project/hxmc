@@ -29,7 +29,9 @@ using StringTools;
 // its passing does (the list is out of date).
 // `hxblib` cases first build a library archive with the reference and compile
 // the case against it with --hxb-lib. A case the reference rejects is an
-// expected failure: the port must reject it as well. Both use -D
+// expected failure: the port must reject it as well. A case the reference
+// accepts without writing an archive (it only prints) is NO-ARCHIVE: the port
+// must accept it and write none either. Both use -D
 // disable-parallelism: the reference allocates variable ids from a counter
 // shared by parallel workers, so its own output is otherwise not reproducible.
 // Case lists:
@@ -205,6 +207,10 @@ class Conformance {
 			return done("EXPECTED-FAILURE", "both reject: " + firstError(out + "/reference.log"));
 		}
 		if (pr.code != 0) return done("FAIL", 'port failed (${codeText(pr)}): ' + firstError(out + "/port.log"));
+		if (!FileSystem.exists(refHxb)) {
+			var n = noArchive(portHxb);
+			return done(n.status, n.detail);
+		}
 		var diff = compareHxb(refHxb, portHxb, c.volatile, compared);
 		if (diff != null) return done("FAIL", diff);
 		// Every module of the archive is a root: the reference must load all of
@@ -263,6 +269,14 @@ class Conformance {
 		return done("PASS", '$members members identical' + note);
 	}
 
+	// A case the reference compiles without writing an archive (it only prints,
+	// as --help-user-metas): the port must write none either; the Interp lane
+	// compares what the two print.
+	static function noArchive(portHxb:String):{status:String, detail:String} {
+		if (FileSystem.exists(portHxb)) return {status: "FAIL", detail: "the port writes an archive, the reference none"};
+		return {status: "NO-ARCHIVE", detail: "neither writes an archive (compared by the Interp lane)"};
+	}
+
 	static function runCaseParallel(c0:ConfCase, n:Int):ConfResult {
 		var p = prepare(c0);
 		if (p.fail != null) return p.fail;
@@ -282,6 +296,13 @@ class Conformance {
 				if (pr.code == 0 || pr.timedOut) return finish("FAIL", 'reference rejects but parallel run $i: ${codeText(pr)}');
 			}
 			return finish("EXPECTED-FAILURE", 'all $n parallel runs reject: ' + firstError(out + "/reference.log"));
+		}
+		if (!FileSystem.exists(refHxb)) {
+			var pr = run(port.concat(invocation(out + "/parallel-0.hxb", true)), cwd, out + "/parallel-0.log");
+			seconds += pr.seconds;
+			if (pr.code != 0) return finish("FAIL", 'parallel run 0 failed (${codeText(pr)}): ' + firstError(out + "/parallel-0.log"));
+			var na = noArchive(out + "/parallel-0.hxb");
+			return finish(na.status, na.detail);
 		}
 		var names = hxbNames(refHxb);
 		var t = rootsOf(names);

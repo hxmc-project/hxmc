@@ -6,142 +6,144 @@ import macros.eval.EvalHash;
 import macros.eval.EvalEncode;
 import macros.eval.EvalDecode;
 import macros.eval.EvalExceptions;
+import libs.haxe_ssl_mbedtls.HaxeSsl;
 
 using macros.eval.EvalValue.EvalValueTools;
-// port: the host natives of hxmc (hxmc/std)
-#if (target.name == "hxmc")
-import hxmc.NativeNet;
-import hxmc.NativeSsl;
-#end
 
-// port: upstream calls the OCaml mbedtls bindings (haxe/libs/mbedtls). On the hxmc
-// host (hxmc/) they are `hxmc.NativeSsl` (hxmc/std/hxmc/rt/Ssl.hx); on other
-// hosts the constructors and natives fail with "mbedtls (...) is not supported
-// by haxe-in-haxe".
-//
-// Deviations:
-// - `mbedtls_ssl_set_bio` takes the socket descriptor: the BIO calls send/recv
-//   in C instead of calling back `Unix.send`/`Unix.recv`. A failing send/recv
-//   makes the BIO return an mbedtls error and the native then raises the
-//   `Unix_error` as `catch_unix_error` would format it (upstream lets the OCaml
-//   exception escape through mbedtls).
-// - Field lists are `{name, value}` pairs; `init_fields` is passed as a function.
+// port: Haxe_ssl is libs/haxe_ssl_mbedtls/HaxeSsl.hx (mbedtls, which hxmc
+// bundles; the reference links the OpenSSL implementation): see there for what
+// differs. Field lists are `{name, value}` pairs; `init_fields` is passed as a
+// function.
 class EvalSsl {
-	static function asX509Crt(vthis:Value):Dynamic {
+	static function asCert(vthis:Value):Dynamic {
 		return switch vthis {
-			case VInstance({ikind: IMbedtlsX509Crt(i)}): i;
-			case _: EvalExceptions.unexpectedValue(vthis, "X509Crt");
+			case VInstance({ikind: ISslCertificate(i)}): i;
+			case _: EvalExceptions.unexpectedValue(vthis, "sys.ssl.Certificate");
+		}
+	}
+
+	static function encodeCert(crt:Dynamic):Value {
+		return EvalEncode.encodeInstance(EvalHash.key_sys_ssl_Certificate, ISslCertificate(crt));
+	}
+
+	static function decodeDigestAlgorithm(alg:Value):DigestAlgorithm {
+		return switch EvalDecode.decodeString(alg) {
+			case "MD5": DigestAlgorithm.MD5;
+			case "SHA1": DigestAlgorithm.SHA1;
+			case "SHA224": DigestAlgorithm.SHA224;
+			case "SHA256": DigestAlgorithm.SHA256;
+			case "SHA384": DigestAlgorithm.SHA384;
+			case "SHA512": DigestAlgorithm.SHA512;
+			case "RIPEMD160": DigestAlgorithm.RIPEMD160;
+			case _: EvalExceptions.unexpectedValue(alg, "sys.ssl.DigestAlgorithm");
+		}
+	}
+
+	static function asKey(vthis:Value):Dynamic {
+		return switch vthis {
+			case VInstance({ikind: ISslKey(i)}): i;
+			case _: EvalExceptions.unexpectedValue(vthis, "sys.ssl.Key");
+		}
+	}
+
+	static function encodeKey(key:Dynamic):Value {
+		return EvalEncode.encodeInstance(EvalHash.key_sys_ssl_Key, ISslKey(key));
+	}
+
+	static function asConnection(vthis:Value):Dynamic {
+		return switch vthis {
+			case VInstance({ikind: ISslConnection(i)}): i;
+			case _: EvalExceptions.unexpectedValue(vthis, "eval.ssl.Ssl");
+		}
+	}
+
+	static function encodeConnection(conn:Dynamic):Value {
+		return EvalEncode.encodeInstance(EvalHash.key_eval_ssl_Ssl, ISslConnection(conn));
+	}
+
+	static function decodeVerifyMode(v:Value):VerifyMode {
+		return switch EvalDecode.decodeInt(v) {
+			case 0: VerifyMode.Required;
+			case 1: VerifyMode.Optional;
+			case 2: VerifyMode.None;
+			case _: EvalExceptions.unexpectedValue(v, "eval.ssl.Config.VerifyMode");
 		}
 	}
 
 	static function asConfig(vthis:Value):Dynamic {
 		return switch vthis {
-			case VInstance({ikind: IMbedtlsConfig(i)}): i;
-			case _: EvalExceptions.unexpectedValue(vthis, "Config");
+			case VInstance({ikind: ISslConfig(i)}): i;
+			case _: EvalExceptions.unexpectedValue(vthis, "eval.ssl.Config");
 		}
 	}
 
-	static function asSocket(vthis:Value):Dynamic {
+	static function encodeConfig(conf:Dynamic):Value {
+		return EvalEncode.encodeInstance(EvalHash.key_eval_ssl_Config, ISslConfig(conf));
+	}
+
+	// port: the descriptor of the socket (the BIO of HaxeSsl.Connection, see there)
+	static function asSocket(vthis:Value):Int {
 		return switch vthis {
 			case VInstance({ikind: ISocket(sock)}): sock.closed ? -1 : sock.fd;
 			case _: EvalExceptions.unexpectedValue(vthis, "NativeSocket");
 		}
 	}
 
-	static function asCtrDrbg(vthis:Value):Dynamic {
-		return switch vthis {
-			case VInstance({ikind: IMbedtlsCtrDrbg(i)}): i;
-			case _: EvalExceptions.unexpectedValue(vthis, "CtrDrbg");
-		}
-	}
-
-	static function asEntropy(vthis:Value):Dynamic {
-		return switch vthis {
-			case VInstance({ikind: IMbedtlsEntropy(i)}): i;
-			case _: EvalExceptions.unexpectedValue(vthis, "Entropy");
-		}
-	}
-
-	static function asPkContext(vthis:Value):Dynamic {
-		return switch vthis {
-			case VInstance({ikind: IMbedtlsPkContext(i)}): i;
-			case _: EvalExceptions.unexpectedValue(vthis, "PkContext");
-		}
-	}
-
-	static function asSsl(vthis:Value):Dynamic {
-		return switch vthis {
-			case VInstance({ikind: IMbedtlsSsl(ctx)}): ctx;
-			case _: EvalExceptions.unexpectedValue(vthis, "Ssl");
-		}
-	}
-
-	static function notSupported(what:String):Dynamic {
-		return EvalContext.excString("mbedtls (" + what + ") is not supported by haxe-in-haxe");
+	static function raiseSsl(s:String):Dynamic {
+		return EvalContext.excString(s);
 	}
 
 	public static function initConstructors(add:(Int, Array<Value>->Value) -> Void):Void {
-		#if (target.name == "hxmc")
-		add(EvalHash.key_mbedtls_Config, _ -> {
-			var cfg = NativeSsl.configInit();
-			EvalEncode.encodeInstance(EvalHash.key_mbedtls_Config, IMbedtlsConfig(cfg));
+		add(EvalHash.key_eval_ssl_Config, args -> switch args {
+			case [isServer]: encodeConfig(Config.create(EvalDecode.decodeBool(isServer)));
+			case _: core.Globals.die("", "evalSsl.ml");
 		});
-		add(EvalHash.key_mbedtls_CtrDrbg, _ -> {
-			var ctr = NativeSsl.ctrDrbgInit();
-			EvalEncode.encodeInstance(EvalHash.key_mbedtls_CtrDrbg, IMbedtlsCtrDrbg(ctr));
+		add(EvalHash.key_eval_ssl_Ssl, args -> switch args {
+			case [conf]: encodeConnection(Connection.create(asConfig(conf)));
+			case _: core.Globals.die("", "evalSsl.ml");
 		});
-		add(EvalHash.key_mbedtls_Entropy, _ -> {
-			var entropy = NativeSsl.entropyInit();
-			EvalEncode.encodeInstance(EvalHash.key_mbedtls_Entropy, IMbedtlsEntropy(entropy));
-		});
-		add(EvalHash.key_mbedtls_PkContext, _ -> {
-			var pk = NativeSsl.pkInit();
-			EvalEncode.encodeInstance(EvalHash.key_mbedtls_PkContext, IMbedtlsPkContext(pk));
-		});
-		add(EvalHash.key_mbedtls_Ssl, _ -> {
-			var ssl = NativeSsl.sslInit();
-			EvalEncode.encodeInstance(EvalHash.key_mbedtls_Ssl, IMbedtlsSsl(ssl));
-		});
-		add(EvalHash.key_mbedtls_X509Crt, _ -> {
-			var cert = NativeSsl.x509CrtInit();
-			EvalEncode.encodeInstance(EvalHash.key_mbedtls_X509Crt, IMbedtlsX509Crt(cert));
-		});
-		#else
-		for (key in [
-			EvalHash.key_mbedtls_Config,
-			EvalHash.key_mbedtls_CtrDrbg,
-			EvalHash.key_mbedtls_Entropy,
-			EvalHash.key_mbedtls_PkContext,
-			EvalHash.key_mbedtls_Ssl,
-			EvalHash.key_mbedtls_X509Crt
-		]) {
-			add(key, _ -> notSupported(EvalHash.revHash(key)));
-		}
-		#end
 	}
-
-	#if (target.name == "hxmc")
-	// port: the `Unix_error` of a failed BIO send/recv (see the module comment).
-	static function checkBio(ssl:Dynamic, r:Int):Int {
-		var err = NativeSsl.bioError(ssl);
-		if (err != 0)
-			EvalContext.excString(NativeNet.strerror(err) + "(" + (NativeSsl.bioErrorSend(ssl) ? "send" : "recv") + ", )");
-		return r;
-	}
-	#end
 
 	public static function initFields(initFields:(GlobalTypePathArg, Array<{name:String, value:Value}>,
 		Array<{name:String, value:Value}>) -> Void):Void {
-		#if (target.name == "hxmc")
 		function nativeCert(self:Value):Dynamic {
-			return asX509Crt(EvalField.field(self, EvalHash.hash("native")));
+			return asCert(self);
 		}
-		initFields({pack: ["sys", "ssl"], name: "Certificate"}, [], [
+		initFields({pack: ["sys", "ssl"], name: "Certificate"}, [
+			{
+				name: "loadFile",
+				value: EvalEncode.vfun1(file -> encodeCert(try Certificate.fromFile(core.Vfs.resolve(EvalDecode.decodeString(file))) catch (e:Error)
+					raiseSsl(e.msg)))
+			},
+			{
+				name: "loadPath",
+				value: EvalEncode.vfun1(path -> encodeCert(try Certificate.fromPath(core.Vfs.resolve(EvalDecode.decodeString(path))) catch (e:Error)
+					raiseSsl(e.msg)))
+			},
+			{
+				name: "fromString",
+				value: EvalEncode.vfun1(str -> encodeCert(try Certificate.fromString(EvalDecode.decodeString(str)) catch (e:Error) raiseSsl(e.msg)))
+			},
+			{
+				name: "loadDefaults",
+				value: EvalEncode.vfun0(() -> encodeCert(try Certificate.loadDefaults() catch (e:Error) raiseSsl(e.msg)))
+			},
+		], [
+			{
+				name: "get_commonName",
+				value: EvalEncode.vifun0(self -> {
+					var x509Crt = nativeCert(self);
+					switch Certificate.getSubject(x509Crt, "CN") {
+						case null: VNull;
+						case s: EvalEncode.encodeString(s);
+					}
+				})
+			},
 			{
 				name: "get_altNames",
 				value: EvalEncode.vifun0(self -> {
 					var x509Crt = nativeCert(self);
-					var a = NativeSsl.certAltNames(x509Crt);
+					var a = Certificate.getAltNames(x509Crt);
 					VArray(EvalArray.ofList(a.map(EvalEncode.encodeString)));
 				})
 			},
@@ -149,7 +151,7 @@ class EvalSsl {
 				name: "get_notAfter",
 				value: EvalEncode.vifun0(self -> {
 					var x509Crt = nativeCert(self);
-					var f = NativeSsl.certNotAfter(x509Crt);
+					var f = Certificate.getNotAfter(x509Crt);
 					EvalEncode.encodeInstance(EvalHash.key_Date, IDate(f));
 				})
 			},
@@ -157,7 +159,7 @@ class EvalSsl {
 				name: "get_notBefore",
 				value: EvalEncode.vifun0(self -> {
 					var x509Crt = nativeCert(self);
-					var f = NativeSsl.certNotBefore(x509Crt);
+					var f = Certificate.getNotBefore(x509Crt);
 					EvalEncode.encodeInstance(EvalHash.key_Date, IDate(f));
 				})
 			},
@@ -165,7 +167,7 @@ class EvalSsl {
 				name: "issuer",
 				value: EvalEncode.vifun1((self, field) -> {
 					var x509Crt = nativeCert(self);
-					switch NativeSsl.certIssuer(x509Crt, EvalDecode.decodeString(field)) {
+					switch Certificate.getIssuer(x509Crt, EvalDecode.decodeString(field)) {
 						case null: VNull;
 						case s: EvalEncode.encodeString(s);
 					}
@@ -175,232 +177,177 @@ class EvalSsl {
 				name: "subject",
 				value: EvalEncode.vifun1((self, field) -> {
 					var x509Crt = nativeCert(self);
-					switch NativeSsl.certSubject(x509Crt, EvalDecode.decodeString(field)) {
+					switch Certificate.getSubject(x509Crt, EvalDecode.decodeString(field)) {
 						case null: VNull;
 						case s: EvalEncode.encodeString(s);
 					}
 				})
 			},
-		]);
-		initFields({pack: ["sys", "ssl"], name: "Mbedtls"}, [
 			{
-				name: "loadDefaults",
-				value: EvalEncode.vfun1(self -> {
-					VInt(NativeSsl.certLoadDefaults(asX509Crt(self)));
+				name: "next",
+				value: EvalEncode.vifun0(self -> {
+					var crt = nativeCert(self);
+					switch Certificate.next(crt) {
+						case null: VNull;
+						case crt: EvalEncode.encodeInstance(EvalHash.key_sys_ssl_Certificate, ISslCertificate(crt));
+					}
+				})
+			},
+			{
+				name: "add",
+				value: EvalEncode.vifun1((self, pem) -> {
+					var crt = nativeCert(self);
+					try Certificate.addPem(crt, EvalDecode.decodeString(pem)) catch (e:Error) raiseSsl(e.msg);
+					VNull;
+				})
+			},
+			{
+				name: "addDER",
+				value: EvalEncode.vifun1((self, der) -> {
+					var crt = nativeCert(self);
+					try Certificate.addDer(crt, EvalDecode.decodeBytes(der)) catch (e:Error) raiseSsl(e.msg);
+					VNull;
+				})
+			},
+		]);
+		initFields({pack: ["sys", "ssl"], name: "Digest"}, [
+			{
+				name: "make",
+				value: EvalEncode.vfun2((data, alg) -> {
+					var data = EvalDecode.decodeBytes(data);
+					var alg = decodeDigestAlgorithm(alg);
+					EvalEncode.encodeBytes(try Digest.make(data, alg) catch (e:Error) raiseSsl(e.msg));
+				})
+			},
+			{
+				name: "sign",
+				value: EvalEncode.vfun3((data, privKey, alg) -> {
+					var data = EvalDecode.decodeBytes(data);
+					var privKey = asKey(privKey);
+					var alg = decodeDigestAlgorithm(alg);
+					EvalEncode.encodeBytes(try Digest.sign(data, privKey, alg) catch (e:Error) raiseSsl(e.msg));
+				})
+			},
+			{
+				name: "verify",
+				value: EvalEncode.vfun4((data, signature, key, alg) -> {
+					var data = EvalDecode.decodeBytes(data);
+					var signature = EvalDecode.decodeBytes(signature);
+					var key = asKey(key);
+					var alg = decodeDigestAlgorithm(alg);
+					EvalValueTools.vbool(try Digest.verify(data, signature, key, alg) catch (e:Error) raiseSsl(e.msg));
+				})
+			},
+		], []);
+		initFields({pack: ["sys", "ssl"], name: "Key"}, [
+			{
+				name: "loadFile",
+				value: EvalEncode.vfun3((file, isPublic, pass) -> {
+					var file = core.Vfs.resolve(EvalDecode.decodeString(file));
+					var isPublic = EvalDecode.decodeOptional(EvalDecode.decodeBool, isPublic);
+					var pass = EvalDecode.decodeOptional(EvalDecode.decodeString, pass);
+					encodeKey(try Key.loadFile(file, isPublic, pass) catch (e:Error) raiseSsl(e.msg));
+				})
+			},
+			{
+				name: "readPEM",
+				value: EvalEncode.vfun3((data, isPublic, pass) -> {
+					var file = EvalDecode.decodeString(data);
+					var isPublic = EvalDecode.decodeBool(isPublic);
+					var pass = EvalDecode.decodeOptional(EvalDecode.decodeString, pass);
+					encodeKey(try Key.readPem(file, isPublic, pass) catch (e:Error) raiseSsl(e.msg));
+				})
+			},
+			{
+				name: "readDER",
+				value: EvalEncode.vfun2((data, isPublic) -> {
+					var data = EvalDecode.decodeBytes(data);
+					var isPublic = EvalDecode.decodeBool(isPublic);
+					encodeKey(try Key.readDer(data, isPublic) catch (e:Error) raiseSsl(e.msg));
+				})
+			},
+		], []);
+		initFields({pack: ["eval", "ssl"], name: "Config"}, [], [
+			{
+				name: "setVerifyMode",
+				value: EvalEncode.vifun1((vthis, mode) -> {
+					var conf = asConfig(vthis);
+					var mode = decodeVerifyMode(mode);
+					Config.setVerifyMode(conf, mode);
+					VNull;
+				})
+			},
+			{
+				name: "setCa",
+				value: EvalEncode.vifun1((vthis, ca) -> {
+					var conf = asConfig(vthis);
+					var ca = asCert(ca);
+					Config.setCaChain(conf, ca);
+					VNull;
+				})
+			},
+		]);
+		initFields({pack: ["eval", "ssl"], name: "Ssl"}, [], [
+			{
+				name: "handshake",
+				value: EvalEncode.vifun0(vthis -> {
+					var conn = asConnection(vthis);
+					EvalValueTools.vbool(try {
+						Connection.handshake(conn);
+					} catch (e:Error) {
+						raiseSsl(e.msg);
+					} catch (e:VerifyError) {
+						EvalContext.excString("Certificate verification failed: " + e.msg);
+					});
 				})
 			},
 			{
 				name: "setSocket",
-				value: EvalEncode.vfun2((self, socket) -> {
-					var ctx = asSsl(self);
-					var socket:Int = asSocket(socket);
-					NativeSsl.sslSetBio(ctx, socket);
-					VNull;
-				})
-			},
-		], []);
-		initFields({pack: ["mbedtls"], name: "X509Crt"}, [], [
-			{
-				name: "next",
-				value: EvalEncode.vifun0(self -> {
-					switch NativeSsl.x509Next(asX509Crt(self)) {
-						case null: VNull;
-						case cert: EvalEncode.encodeInstance(EvalHash.key_mbedtls_X509Crt, IMbedtlsX509Crt(cert));
-					}
-				})
-			},
-			{
-				name: "parse",
-				value: EvalEncode.vifun1((self, bytes) -> {
-					var crt = asX509Crt(self);
-					VInt(NativeSsl.x509CrtParse(crt, EvalDecode.decodeBytes(bytes)));
-				})
-			},
-			{
-				name: "parse_file",
-				value: EvalEncode.vifun1((self, path) -> {
-					var crt = asX509Crt(self);
-					VInt(NativeSsl.x509CrtParseFile(crt, core.Vfs.resolve(EvalDecode.decodeString(path))));
-				})
-			},
-			{
-				name: "parse_path",
-				value: EvalEncode.vifun1((self, path) -> {
-					var crt = asX509Crt(self);
-					VInt(NativeSsl.x509CrtParsePath(crt, core.Vfs.resolve(EvalDecode.decodeString(path))));
-				})
-			},
-		]);
-		initFields({pack: ["mbedtls"], name: "Config"}, [], [
-			{
-				name: "authmode",
-				value: EvalEncode.vifun1((self, authmode) -> {
-					var conf = asConfig(self);
-					NativeSsl.confAuthmode(conf, EvalDecode.decodeInt(authmode));
+				value: EvalEncode.vifun1((vthis, socket) -> {
+					var conn = asConnection(vthis);
+					var socket = asSocket(socket);
+					// port: always (see HaxeSsl.Connection.setSocket)
+					if (Connection.supportsSetSocket) Connection.setSocket(conn, socket);
 					VNull;
 				})
 			},
 			{
-				name: "ca_chain",
-				value: EvalEncode.vifun1((self, caChain) -> {
-					var conf = asConfig(self);
-					NativeSsl.confCaChain(conf, asX509Crt(caChain));
+				name: "setHostname",
+				value: EvalEncode.vifun1((vthis, name) -> {
+					var conn = asConnection(vthis);
+					var name = EvalDecode.decodeString(name);
+					Connection.setHostname(conn, name);
 					VNull;
 				})
 			},
 			{
-				name: "defaults",
-				value: EvalEncode.vifun3((self, endpoint, transport, preset) -> {
-					var conf = asConfig(self);
-					var endpoint = EvalDecode.decodeInt(endpoint);
-					var transport = EvalDecode.decodeInt(transport);
-					var preset = EvalDecode.decodeInt(preset);
-					VInt(NativeSsl.configDefaults(conf, endpoint, transport, preset));
-				})
-			},
-			{
-				name: "rng",
-				value: EvalEncode.vifun1((self, pRng) -> {
-					var conf = asConfig(self);
-					NativeSsl.confRng(conf, asCtrDrbg(pRng));
-					VNull;
-				})
-			},
-		]);
-		initFields({pack: ["mbedtls"], name: "CtrDrbg"}, [], [
-			{
-				name: "random",
-				value: EvalEncode.vifun2((self, output, outputLen) -> {
-					var ctr = asCtrDrbg(self);
-					var output = EvalDecode.decodeBytes(output);
-					var outputLen = EvalDecode.decodeInt(outputLen);
-					VInt(NativeSsl.ctrDrbgRandom(ctr, output, outputLen));
-				})
-			},
-			{
-				name: "seed",
-				value: EvalEncode.vifun2((self, entropy, custom) -> {
-					// port: the custom string is ignored by the bindings (mbedtls_stubs.c)
-					var ctr = asCtrDrbg(self);
-					VInt(NativeSsl.ctrDrbgSeed(ctr, asEntropy(entropy)));
-				})
-			},
-		]);
-		initFields({pack: ["mbedtls"], name: "Error"}, [
-			{
-				name: "strerror",
-				value: EvalEncode.vfun1(code -> EvalEncode.encodeString(NativeSsl.strerror(EvalDecode.decodeInt(code))))
-			},
-		], []);
-		function decodePassword(password:Value):Null<String> {
-			return switch password {
-				case VNull: null;
-				case _: EvalDecode.decodeString(password);
-			}
-		}
-		initFields({pack: ["mbedtls"], name: "PkContext"}, [], [
-			{
-				name: "parse_key",
-				value: EvalEncode.vifun3((self, key, password, rng) -> {
-					var pk = asPkContext(self);
-					var key = EvalDecode.decodeBytes(key);
-					var password = decodePassword(password);
-					VInt(NativeSsl.pkParseKey(pk, key, password, asCtrDrbg(rng)));
-				})
-			},
-			{
-				name: "parse_keyfile",
-				value: EvalEncode.vifun3((self, path, password, rng) -> {
-					var pk = asPkContext(self);
-					var path = core.Vfs.resolve(EvalDecode.decodeString(path));
-					var password = decodePassword(password);
-					VInt(NativeSsl.pkParseKeyfile(pk, path, password, asCtrDrbg(rng)));
-				})
-			},
-			{
-				name: "parse_public_key",
-				value: EvalEncode.vifun1((self, key) -> {
-					var pk = asPkContext(self);
-					VInt(NativeSsl.pkParsePublicKey(pk, EvalDecode.decodeBytes(key)));
-				})
-			},
-			{
-				name: "parse_public_keyfile",
-				value: EvalEncode.vifun1((self, path) -> {
-					var pk = asPkContext(self);
-					VInt(NativeSsl.pkParsePublicKeyfile(pk, core.Vfs.resolve(EvalDecode.decodeString(path))));
-				})
-			},
-		]);
-		initFields({pack: ["mbedtls"], name: "Ssl"}, [], [
-			{
-				name: "get_peer_cert",
-				value: EvalEncode.vifun0(self -> {
-					switch NativeSsl.sslGetPeerCert(asSsl(self)) {
-						case null: VNull;
-						case cert: EvalEncode.encodeInstance(EvalHash.key_mbedtls_X509Crt, IMbedtlsX509Crt(cert));
-					}
-				})
-			},
-			{
-				name: "handshake",
-				value: EvalEncode.vifun0(self -> {
-					var ssl = asSsl(self);
-					VInt(checkBio(ssl, NativeSsl.sslHandshake(ssl)));
+				name: "getPeerCertificate",
+				value: EvalEncode.vifun0(vthis -> {
+					var conn = asConnection(vthis);
+					EvalEncode.encodeNullable(encodeCert, Connection.getPeerCertificate(conn));
 				})
 			},
 			{
 				name: "read",
-				value: EvalEncode.vifun3((self, buf, pos, len) -> {
-					var ssl = asSsl(self);
+				value: EvalEncode.vifun3((vthis, buf, pos, len) -> {
+					var conn = asConnection(vthis);
 					var buf = EvalDecode.decodeBytes(buf);
 					var pos = EvalDecode.decodeInt(pos);
 					var len = EvalDecode.decodeInt(len);
-					VInt(checkBio(ssl, NativeSsl.sslRead(ssl, buf, pos, len)));
-				})
-			},
-			{
-				name: "set_hostname",
-				value: EvalEncode.vifun1((self, hostname) -> {
-					var ssl = asSsl(self);
-					VInt(NativeSsl.sslSetHostname(ssl, EvalDecode.decodeString(hostname)));
-				})
-			},
-			{
-				name: "setup",
-				value: EvalEncode.vifun1((self, conf) -> {
-					var ssl = asSsl(self);
-					VInt(NativeSsl.sslSetup(ssl, asConfig(conf)));
+					EvalValueTools.vint(try Connection.read(conn, buf, pos, len) catch (e:Error) raiseSsl(e.msg));
 				})
 			},
 			{
 				name: "write",
-				value: EvalEncode.vifun3((self, buf, pos, len) -> {
-					var ssl = asSsl(self);
+				value: EvalEncode.vifun3((vthis, buf, pos, len) -> {
+					var conn = asConnection(vthis);
 					var buf = EvalDecode.decodeBytes(buf);
 					var pos = EvalDecode.decodeInt(pos);
 					var len = EvalDecode.decodeInt(len);
-					VInt(checkBio(ssl, NativeSsl.sslWrite(ssl, buf, pos, len)));
+					EvalValueTools.vint(try Connection.write(conn, buf, pos, len) catch (e:Error) raiseSsl(e.msg));
 				})
 			},
 		]);
-		#end
-		// port: hx_get_ssl_*_flags (libs/mbedtls/mbedtls_stubs.c): the values of mbedtls/ssl.h.
-		// They are plain data, registered on every host.
-		function statics(a:Array<{name:String, value:Int}>) return [for (f in a) {name: f.name, value: f.value.vint()}];
-		initFields({pack: ["mbedtls"], name: "SslAuthmode"}, statics([
-			{name: "SSL_VERIFY_NONE", value: 0},
-			{name: "SSL_VERIFY_OPTIONAL", value: 1},
-			{name: "SSL_VERIFY_REQUIRED", value: 2}
-		]), []);
-		initFields({pack: ["mbedtls"], name: "SslEndpoint"},
-			statics([{name: "SSL_IS_CLIENT", value: 0}, {name: "SSL_IS_SERVER", value: 1}]), []);
-		initFields({pack: ["mbedtls"], name: "SslPreset"},
-			statics([{name: "SSL_PRESET_DEFAULT", value: 0}, {name: "SSL_PRESET_SUITEB", value: 2}]), []);
-		initFields({pack: ["mbedtls"], name: "SslTransport"}, statics([
-			{name: "SSL_TRANSPORT_STREAM", value: 0},
-			{name: "SSL_TRANSPORT_DATAGRAM", value: 1}
-		]), []);
 	}
 }
 

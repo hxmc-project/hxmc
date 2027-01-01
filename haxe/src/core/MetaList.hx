@@ -1046,7 +1046,7 @@ class MetaList {
 				};
 			case ExceptionTypeCheck: {
 					name: ":exceptionTypeCheck",
-					doc: "Internally used for transformed exception type check wrt to `catch`.",
+					doc: "Internally used to mark `catch` type checks, and the catch var of a `try` that has a wildcard catch.",
 					flags: [UsedInternally]
 				};
 			case Last: throw "Invalid metadata sentinel";

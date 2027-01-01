@@ -73,19 +73,19 @@ class DefineRegistry {
 		{
 			key: "dump",
 			doc: "Dump typed AST in dump subdirectory using specified mode or non-prettified default.",
-			flags: [HasParam("mode: pretty | record | position | legacy")]
+			flags: [HasParam("mode: pretty | record | position")]
 		},
 		{
 			key: "dump.stage",
 			doc: "The compiler stage after which to generate the dump",
 			flags: [
-				HasParam("stage: typing | casting | inlining | analyzing | dce"),
+				HasParam("stage: typing | casting | inlining | analyzing | sanitizing | dce"),
 				DefaultValue("dce")
 			]
 		},
 		{key: "dump_path", doc: "Path to generate dumps to (default: \"dump\").", flags: [HasParam("path"), DefaultValue("dump")]},
 		{key: "dump_dependencies", doc: "Dump the classes dependencies in a dump subdirectory.", flags: []},
-		{key: "dump_ignore_var_ids", doc: "Remove variable IDs from non-pretty dumps (helps with diff).", flags: [DefaultValue("1")]},
+		{key: "dump_ignore_var_ids", doc: "Remove variable IDs from non-pretty dumps (helps with diff). Defined by default.", flags: [DefaultValue("1")]},
 		{key: "dynamic_interface_closures", doc: "Use slow path for interface closures to save space.", flags: [Platforms([Cpp])]},
 		{
 			key: "eval_call_stack_depth",

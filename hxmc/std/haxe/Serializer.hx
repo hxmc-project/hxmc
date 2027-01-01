@@ -341,14 +341,7 @@ class Serializer {
 				buf.add("M");
 				var v:haxe.ds.ObjectMap<Dynamic, Dynamic> = v;
 				for (k in v.keys()) {
-					#if (js || neko)
-					var id = Reflect.field(k, "__id__");
-					Reflect.deleteField(k, "__id__");
 					serialize(k);
-					Reflect.setField(k, "__id__", id);
-					#else
-					serialize(k);
-					#end
 					serialize(v.get(k));
 				}
 				buf.add("h");
@@ -366,7 +359,7 @@ class Serializer {
 				buf.add(chars);
 				#elseif php
 				var chars = new String(php.Global.base64_encode(v.getData()));
-				chars = php.Global.strtr(chars, '+/', '%:');
+				chars = php.Global.rtrim(php.Global.strtr(chars, '+/', '%:'), '=');
 				buf.add("s");
 				buf.add(chars.length);
 				buf.add(":");

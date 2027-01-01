@@ -372,13 +372,11 @@ enum VinstanceKind {
 	ILazyType(l:core.TType.TLazy, f:Void->Value);
 	IRef(o:Dynamic);
 	// SSL
-	// port: contexts are host handles (hxmc.NativeSsl on the hxmc host)
-	IMbedtlsConfig(c:Dynamic);
-	IMbedtlsCtrDrbg(c:Dynamic);
-	IMbedtlsEntropy(c:Dynamic);
-	IMbedtlsPkContext(c:Dynamic);
-	IMbedtlsSsl(c:Dynamic);
-	IMbedtlsX509Crt(c:Dynamic);
+	// port: host handles (libs/haxe_ssl_mbedtls/HaxeSsl.hx)
+	ISslCertificate(c:Dynamic);
+	ISslKey(k:Dynamic);
+	ISslConnection(c:Dynamic);
+	ISslConfig(c:Dynamic);
 	INormal;
 	IAtomicBool(b:{v:Bool});
 	IAtomicInt(i:{v:Int});

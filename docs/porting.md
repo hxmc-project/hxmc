@@ -186,3 +186,11 @@ also compiled for hl and neko, to check that it compiles, but never run there.
   and the server never watches directories or sees symbolic links. Since
   the port is never run there, this only has to compile.
   (`macros.eval.EvalProcess`)
+- **TLS.** Upstream can build Eval's TLS (`sys.ssl`) with OpenSSL or with
+  mbedtls; the reference uses OpenSSL. hxmc ships mbedtls, so the port uses
+  upstream's mbedtls version, changed to behave like the OpenSSL one where
+  a program can tell: digests and signatures work, a certificate that
+  fails verification is reported as such, and reads and writes report
+  blocking and a closed connection the same way. Error messages are
+  mbedtls's. On WebAssembly, hl and neko there is no TLS.
+  (`libs.haxe_ssl_mbedtls.HaxeSsl`)
