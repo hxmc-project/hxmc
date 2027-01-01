@@ -30,6 +30,9 @@ hxml eval-Issue11740-compile1 haxe/upstream/tests/misc/eval/projects/Issue11740 
 hxml eval-Issue11740-compile2 haxe/upstream/tests/misc/eval/projects/Issue11740 compile2.hxml
 hxml eval-Issue11852-compile haxe/upstream/tests/misc/eval/projects/Issue11852 compile.hxml
 hxml eval-Issue12208-compile haxe/upstream/tests/misc/eval/projects/Issue12208 compile.hxml
+# (prints the metadata a macro registers and compiles nothing: NO-ARCHIVE here;
+# the interp lane compares the output)
+hxml eval-Issue13278-compile haxe/upstream/tests/misc/eval/projects/Issue13278 compile.hxml
 hxml eval-Issue3129-compile haxe/upstream/tests/misc/eval/projects/Issue3129 compile.hxml
 hxml eval-Issue3188-compile haxe/upstream/tests/misc/eval/projects/Issue3188 compile.hxml
 hxml eval-Issue3864-compile haxe/upstream/tests/misc/eval/projects/Issue3864 compile.hxml
